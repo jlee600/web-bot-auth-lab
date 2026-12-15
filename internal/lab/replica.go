@@ -1,0 +1,19 @@
+package lab
+import("encoding/json";"fmt";"net";"net/http";"os";"os/exec";"path/filepath";"time";"github.com/jlee600/web-bot-auth-lab/gateway";"crypto/ed25519";"io")
+type Replica struct{URL string;cmd *exec.Cmd}
+func(s *Site)Start(bin,redis,namespace string,ttl,quota int,shadow bool)(*Replica,error){
+ listener,e:=net.Listen("tcp","127.0.0.1:0");if e!=nil{return nil,e};addr:=listener.Addr().String();listener.Close()
+ cfg:=map[string]any{"Listen":addr,"Upstream":s.Origin.URL,"Redis":redis,"Namespace":namespace,"WindowSeconds":60,"CacheSeconds":ttl,"Anonymous":quota,"Shadow":shadow,"CA":filepath.Join(s.Root,"directory.pem"),"Bots":[]map[string]any{{"Agent":Agent,"Directory":s.Dir.URL,"Limit":quota}}}
+ data,e:=json.Marshal(cfg);if e!=nil{return nil,e};file:=filepath.Join(s.Root,fmt.Sprintf("gateway-%s.json",addr));if e=os.WriteFile(file,data,0600);e!=nil{return nil,e}
+ cmd:=exec.Command(bin,"-config",file);cmd.Stderr=os.Stderr;if e=cmd.Start();e!=nil{return nil,e}
+ r:=&Replica{"http://"+addr,cmd}
+ for i:=0;i<100;i++{conn,e:=net.DialTimeout("tcp",addr,30*time.Millisecond);if e==nil{conn.Close();return r,nil};time.Sleep(20*time.Millisecond)}
+ r.Close();return nil,fmt.Errorf("gateway did not listen on %s",addr)
+}
+func(r *Replica)Close(){r.cmd.Process.Kill();r.cmd.Wait()}
+var Client=&http.Client{Timeout:5*time.Second}
+func Request(url,id string,key ed25519.PrivateKey)(int,string,string,error){
+ r,e:=http.NewRequest("GET",url+"/catalog",nil);if e!=nil{return 0,"","",e}
+ if key!=nil{gateway.Sign(r,Agent,id,key,time.Now())}
+ res,e:=Client.Do(r);if e!=nil{return 0,"","",e};defer res.Body.Close();body,e:=io.ReadAll(res.Body);return res.StatusCode,string(body),res.Header.Get("X-Bot-Decision"),e
+}
