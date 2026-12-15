@@ -1,0 +1,11 @@
+verifier,language,revision,https_discovery
+cf-npm,TypeScript,c9e5a2330a,false
+cf-rust,Rust,c9e5a2330a,false
+aibouncer,Go,8a9c65eef7,false
+agent-doorman,TypeScript,3a626f1a0c,true
+samesame,Go,aeaca08928,true
+regent,Python,ca91d56e68,true
+wbauth,Python,8efab9d02d,true
+verified-bots,PHP,aedf02272d,true
+request_seal,Elixir,53b6690ccd,true
+OpenBotAuth,TypeScript,24b07725f7,true
