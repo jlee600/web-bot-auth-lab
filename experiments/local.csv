@@ -1,0 +1,6 @@
+mode,round,offered_rps,requests,achieved_rps,p99_ms,key_fetches,unexpected
+proxy,1,150,300,150.4,3.463,0,0
+uncached,1,150,300,150.3,5.964,300,0
+cached,1,150,300,150.3,5.585,2,0
+uncached,2,150,300,150.4,5.718,300,0
+cached,2,150,300,150.3,5.403,2,0
