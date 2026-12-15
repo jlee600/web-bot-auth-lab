@@ -1,15 +1,26 @@
 # Gateway measurements
 
-macOS 26.6.2, arm64, Go 1.27.5 and Redis 8.12.2. All traffic stayed on loopback. Run `make build && python3 demo/run.py bench > fresh.csv` to collect another sample.
+The benchmark runs two independent proxy processes for the baseline and two gateway processes for each authenticated mode. All use the same local catalog origin and signed GET workload. Gateway replicas share Redis. The benchmark targets 75, 150, and 300 requests per second, with three two-second rounds at each rate. Each round starts fresh processes and rotates the order of the three modes. Client latency includes request signing and reading the full response.
 
-The client schedules 150 GETs per second for two seconds per round. It signs each request and checks the response status and the identity seen by the origin. Latency runs from client request construction through reading the response. The baseline uses Go's reverse proxy. Each gateway configuration uses two processes sharing Redis, a fresh namespace and initially empty caches. Mode order rotates between rounds. The three p99 values below are medians of the per-round p99s. This short run measures behavior at one offered load. It does not measure saturation throughput.
+```sh
+make bench BENCH_ARGS='--rates 75,150,300 --rounds 3' > benchmark.csv
+python3 experiments/summarize.py benchmark.csv
+```
 
-| Mode | Requests | Median p99 | Directory fetches | Unexpected outcomes |
-|---|---:|---:|---:|---:|
-| Proxy | 900 | 2.857 ms | 0 | 0 |
-| Gateway, uncached | 900 | 5.718 ms | 900 | 0 |
-| Gateway, 60-second cache | 900 | 5.585 ms | 6 | 0 |
+## Matched replicas
 
-The cache reduced directory fetches by 99.3%. The cached gateway's median p99 was 2.728 ms above the proxy baseline, including signature verification and a Redis round trip. See [all rounds](local.csv).
+Measured over loopback on macOS 26.6.2 (arm64) with Go 1.27.5 and Redis 8.12.2. Each p99 below is the median of the three round-level p99 values.
 
-The rotation run used a one-second cache. The directory published the next key alongside the first after 30 requests. Signing switched after request 225, allowing both replicas to refresh. All 300 requests reached the origin under the expected identity. The separate demo checks removal after cache expiry and behavior during an outage.
+| Offered req/s | Requests per mode | Proxy p99 | Uncached gateway p99 | Cached gateway p99 | Key fetches, uncached to cached |
+|---:|---:|---:|---:|---:|---:|
+| 75 | 450 | 5.184 ms | 5.847 ms | 6.036 ms | 450 to 6 |
+| 150 | 900 | 3.929 ms | 5.996 ms | 5.626 ms | 900 to 6 |
+| 300 | 1,800 | 5.509 ms | 5.637 ms | 5.977 ms | 1,800 to 6 |
+
+At 300 offered requests per second, caching cut directory fetches by 99.7%. All 9,450 requests returned the expected status and identity. Round-level latency varied, and the short runs characterize this machine at the stated loads. See [the matched-replica CSV](matched-replicas.csv) for every round.
+
+## Key rotation
+
+A separate run feeds two gateway processes 300 requests at 150 requests per second. With a one-second cache, the directory publishes both keys after request 30 and the client switches signers at request 225. All 300 requests reached the origin under the registered identity. The demo separately checks removal after cache expiry and behavior during a directory outage.
+
+The [initial run](local.csv) used an in-process, single-proxy baseline. It is kept here as a record of the original experiment.

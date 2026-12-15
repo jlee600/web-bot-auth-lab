@@ -22,7 +22,7 @@ With Docker Compose, run `docker compose run --rm demo` and then `docker compose
 
 ## Measurements
 
-At an offered load of 150 signed GETs per second on one Mac, two replicas made **6 directory fetches for 900 requests** with caching enabled. With caching disabled they made 900. Median per-round p99 was **5.585 ms** with caching and **2.857 ms** for the proxy baseline. [Raw measurements and method](experiments/README.md).
+With two replicas at **300 offered requests per second**, caching cut key directory fetches from **1,800 to 6** across three rounds. Median round-level p99 was **5.98 ms** for the cached gateway and **5.51 ms** for the matched proxy baseline. See the [raw measurements and method](experiments/README.md) for all three load levels and the rotation run.
 
 ```sh
 make test
