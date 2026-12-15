@@ -1,0 +1,14 @@
+services:
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 1s
+      retries: 15
+  demo:
+    build: .
+    command: ["-redis", "redis:6379", "-mode", "demo"]
+    depends_on:
+      redis:
+        condition: service_healthy
