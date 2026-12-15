@@ -1,0 +1,29 @@
+suite,metric,count,unit
+Core corpus,Dictionary cases executed,15,case
+Core corpus,Legacy cases executed,14,case
+Core corpus,Dictionary re-run,130,comparison
+Core corpus,Legacy re-run,122,comparison
+Time,Cases,69,case
+Time,Eligible adapter and form pairs,16,pair
+Time,Clock samples,9936,sample
+Time,Comparable decisions,1104,comparison
+Nonce,Sequences per adapter and form,8,sequence
+Nonce,Sequence runs over three rounds,384,sequence run
+Algorithms,Trust configurations,6,trust set
+Algorithms,Signature verdicts,884,verdict
+Algorithms,Key-load outcomes,60,key load
+Discovery,Eligible adapters,7,adapter
+Discovery,Controlled directories,4,directory
+Discovery,Unified Windows re-run,714,comparison
+Egress,Input cases,87,case
+Egress,Network-stage observations,2262,observation
+Egress,Controls passed,65,control
+Key lifecycle,Cases per adapter,18,case
+Key lifecycle,Timeline designs,2,timeline
+Key lifecycle,Case requests,1015,request
+Key lifecycle,Timeline requests,1764,request
+Directory faults,Fault scenarios,137,scenario
+Directory faults,Suite traffic,8715,request
+Directory faults,Corrupted-signature controls per verifier,145,control
+Directory faults,Unpublished-key controls per verifier,137,control
+Directory faults,Negative controls across seven verifiers,1974,control

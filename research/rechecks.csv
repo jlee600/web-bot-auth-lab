@@ -1,0 +1,20 @@
+run,suite,unit,compared,different
+Windows unified,Core dictionary,comparison,130,0
+Windows unified,Core legacy,comparison,122,0
+Windows unified,Time,case-level decision,1104,0
+Windows unified,Nonce,sequence verdict,128,0
+Windows unified,Algorithms,verdict or key-load outcome,944,0
+Windows unified,Discovery,comparison,714,0
+macOS,Core dictionary,case and adapter pair,128,0
+macOS,Core legacy,case and adapter pair,120,0
+macOS,Time and nonce,verdict,1232,0
+macOS,Discovery,case verdict,109,0
+macOS,Algorithms,verdict or key-load outcome,944,0
+Later cf-npm local build,Core,case verdict,29,0
+Later cf-npm local build,Nonce,case verdict,16,0
+Later cf-npm local build,Time,case verdict,138,0
+Later cf-npm local build,Algorithms,case verdict,182,6
+Cloudflare public demo,Core dictionary,case verdict,15,2
+Cloudflare public demo,Core legacy,case verdict,14,1
+Cloudflare public demo,Nonce,case verdict,8,0
+Cloudflare public demo,Time,case verdict,69,0
