@@ -42,7 +42,7 @@ func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) 
 	if e = os.WriteFile(file, data, 0600); e != nil {
 		return nil, e
 	}
-	return startReplica(addr, bin, "-config", file)
+	return startReplica(addr, bin, "serve", "-config", file)
 }
 
 func (s *Site) StartBaseline(bin string) (*Replica, error) {

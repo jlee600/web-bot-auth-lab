@@ -1,0 +1,140 @@
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type registration struct {
+	Agent, Directory string
+	Limit            int
+}
+
+type config struct {
+	Listen, Upstream, Redis, CA, Namespace string
+	WindowSeconds, CacheSeconds, Anonymous int
+	Shadow                                 bool
+	Bots                                   []registration
+
+	upstreamURL  *url.URL
+	directoryTLS *tls.Config
+}
+
+func loadConfig(path string) (config, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return config{}, err
+	}
+	defer file.Close()
+
+	var cfg config
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return config{}, fmt.Errorf("%s: expected one JSON object", path)
+	}
+	if err := cfg.validate(); err != nil {
+		return config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func (cfg *config) validate() error {
+	if !validAddress(cfg.Listen) {
+		return fmt.Errorf("Listen must be a host and port")
+	}
+	if !validAddress(cfg.Redis) {
+		return fmt.Errorf("Redis must be a host and port")
+	}
+	if strings.TrimSpace(cfg.Namespace) == "" {
+		return fmt.Errorf("Namespace must not be empty")
+	}
+	maxSeconds := int64(math.MaxInt64) / int64(time.Second)
+	if cfg.WindowSeconds < 1 || int64(cfg.WindowSeconds) > maxSeconds {
+		return fmt.Errorf("WindowSeconds must be a positive duration")
+	}
+	if cfg.CacheSeconds < 0 || int64(cfg.CacheSeconds) > maxSeconds {
+		return fmt.Errorf("CacheSeconds must be a nonnegative duration")
+	}
+	if cfg.Anonymous < 1 {
+		return fmt.Errorf("Anonymous must be a positive quota")
+	}
+
+	upstream, err := parseHTTPURL(cfg.Upstream)
+	if err != nil {
+		return fmt.Errorf("Upstream: %w", err)
+	}
+	cfg.upstreamURL = upstream
+
+	seen := make(map[string]bool, len(cfg.Bots))
+	for i, bot := range cfg.Bots {
+		agent, err := parseHTTPURL(bot.Agent)
+		if err != nil || agent.Scheme != "https" || !validAgentField(bot.Agent) {
+			return fmt.Errorf("Bots[%d].Agent must be an HTTPS URL usable as a signature field", i)
+		}
+		directory, err := parseHTTPURL(bot.Directory)
+		if err != nil || directory.Scheme != "https" {
+			return fmt.Errorf("Bots[%d].Directory must be an HTTPS URL", i)
+		}
+		if bot.Limit < 1 {
+			return fmt.Errorf("Bots[%d].Limit must be a positive quota", i)
+		}
+		if seen[bot.Agent] {
+			return fmt.Errorf("Bots[%d].Agent duplicates an earlier registration", i)
+		}
+		seen[bot.Agent] = true
+	}
+
+	if cfg.CA != "" {
+		pem, err := os.ReadFile(cfg.CA)
+		if err != nil {
+			return fmt.Errorf("CA: %w", err)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return fmt.Errorf("CA must contain at least one PEM certificate")
+		}
+		cfg.directoryTLS = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	}
+	return nil
+}
+
+func validAddress(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	_, err = strconv.ParseUint(port, 10, 16)
+	return err == nil
+}
+
+func parseHTTPURL(value string) (*url.URL, error) {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" ||
+		(parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return nil, fmt.Errorf("expected an HTTP or HTTPS URL without credentials or a fragment")
+	}
+	return parsed, nil
+}
+
+func validAgentField(value string) bool {
+	for _, char := range value {
+		if char < 0x21 || char > 0x7e || char == '"' || char == '\\' {
+			return false
+		}
+	}
+	return true
+}

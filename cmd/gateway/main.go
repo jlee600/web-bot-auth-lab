@@ -1,89 +1,123 @@
 package main
 
 import (
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"github.com/jlee600/web-bot-auth-lab/gateway"
-	"github.com/redis/go-redis/v9"
+	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/jlee600/web-bot-auth-lab/gateway"
+	"github.com/redis/go-redis/v9"
 )
 
-type registration struct {
-	Agent, Directory string
-	Limit            int
+func usage(w io.Writer) {
+	fmt.Fprintln(w, `Bot Identity Gateway
+
+Usage:
+  gateway serve    [-config gateway.json]
+  gateway validate [-config gateway.json]
+  gateway help
+
+serve starts the reverse proxy.
+validate checks the configuration and optional CA file without opening a network connection.`)
 }
-type config struct {
-	Listen, Upstream, Redis, CA, Namespace string
-	WindowSeconds, CacheSeconds, Anonymous int
-	Shadow                                 bool
-	Bots                                   []registration
+
+func run(args []string, stdout, stderr io.Writer) error {
+	command := "serve"
+	if len(args) > 0 {
+		switch args[0] {
+		case "-h", "--help", "help":
+			usage(stdout)
+			return nil
+		case "serve", "validate":
+			command, args = args[0], args[1:]
+		default:
+			// Keep the original `gateway -config file` invocation working.
+			if !strings.HasPrefix(args[0], "-") {
+				return fmt.Errorf("unknown command %q; see 'gateway help'", args[0])
+			}
+		}
+	}
+
+	flags := flag.NewFlagSet("gateway "+command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("config", "gateway.json", "path to the gateway configuration")
+	flags.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: gateway %s [-config gateway.json]\n", command)
+		fmt.Fprintln(stderr, "  -config string  Configuration file (default gateway.json)")
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("%s takes no positional arguments", command)
+	}
+
+	cfg, err := loadConfig(*path)
+	if err != nil {
+		return err
+	}
+	if command == "validate" {
+		mode := "enforcement"
+		if cfg.Shadow {
+			mode = "shadow"
+		}
+		fmt.Fprintf(stdout, "Valid configuration (%s mode, bot count %d).\n", mode, len(cfg.Bots))
+		return nil
+	}
+	return serve(cfg)
+}
+
+func serve(cfg config) error {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	defer transport.CloseIdleConnections()
+	if cfg.directoryTLS != nil {
+		transport.TLSClientConfig = cfg.directoryTLS
+	}
+	directoryClient := &http.Client{Timeout: 2 * time.Second, Transport: transport}
+
+	store := redis.NewClient(&redis.Options{
+		Addr: cfg.Redis, DialTimeout: time.Second, ReadTimeout: time.Second,
+		WriteTimeout: time.Second, MaxRetries: -1,
+	})
+	defer store.Close()
+	namespace := cfg.Namespace + ":enforce"
+	if cfg.Shadow {
+		namespace = cfg.Namespace + ":shadow"
+	}
+	window := time.Duration(cfg.WindowSeconds) * time.Second
+	policy := gateway.Policy{
+		Allow: gateway.RedisQuota(store, namespace, window), Anonymous: cfg.Anonymous,
+		Shadow: cfg.Shadow, Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
+	}
+	for _, bot := range cfg.Bots {
+		directory := &gateway.Directory{
+			URL: bot.Directory, Client: directoryClient, TTL: time.Duration(cfg.CacheSeconds) * time.Second,
+		}
+		policy.Bots[fmt.Sprintf("sig1=%q", bot.Agent)] = gateway.Bot{
+			Agent: bot.Agent, Lookup: directory.Lookup, Limit: bot.Limit,
+		}
+	}
+	server := &http.Server{
+		Addr: cfg.Listen, Handler: policy.Handler(cfg.upstreamURL),
+		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
+	}
+	log.Printf("listening on %s", cfg.Listen)
+	return server.ListenAndServe()
 }
 
 func main() {
-	file := flag.String("config", "gateway.json", "path to the gateway configuration")
-	flag.Parse()
-	b, e := os.ReadFile(*file)
-	if e != nil {
-		log.Fatal(e)
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "gateway:", err)
+		os.Exit(1)
 	}
-	var c config
-	if e = json.Unmarshal(b, &c); e != nil {
-		log.Fatal(e)
-	}
-	if c.Listen == "" || c.Redis == "" || c.Namespace == "" || c.WindowSeconds < 1 || c.CacheSeconds < 0 || c.Anonymous < 1 {
-		log.Fatal("invalid gateway configuration")
-	}
-	upstream, e := url.Parse(c.Upstream)
-	if e != nil || upstream.Host == "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
-		log.Fatal("invalid upstream")
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if c.CA != "" {
-		pem, e := os.ReadFile(c.CA)
-		if e != nil {
-			log.Fatal(e)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			log.Fatal("invalid directory CA")
-		}
-		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	}
-	client := &http.Client{Timeout: 2 * time.Second, Transport: transport}
-	store := redis.NewClient(&redis.Options{Addr: c.Redis, DialTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, MaxRetries: -1})
-	defer store.Close()
-	namespace := c.Namespace
-	if c.Shadow {
-		namespace += ":shadow"
-	} else {
-		namespace += ":enforce"
-	}
-	p := gateway.Policy{Allow: gateway.RedisQuota(store, namespace, time.Duration(c.WindowSeconds)*time.Second), Anonymous: c.Anonymous, Shadow: c.Shadow, Bots: map[string]gateway.Bot{}}
-	for _, bot := range c.Bots {
-		a, e := url.Parse(bot.Agent)
-		if e != nil || a.Scheme != "https" || a.Host == "" || strings.ContainsAny(bot.Agent, "\\\"") || bot.Limit < 1 {
-			log.Fatal("invalid bot registration")
-		}
-		d, e := url.Parse(bot.Directory)
-		if e != nil || d.Scheme != "https" || d.Host == "" {
-			log.Fatal("invalid directory")
-		}
-		key := fmt.Sprintf("sig1=%q", bot.Agent)
-		if _, exists := p.Bots[key]; exists {
-			log.Fatal("duplicate bot")
-		}
-		directory := &gateway.Directory{URL: bot.Directory, Client: client, TTL: time.Duration(c.CacheSeconds) * time.Second}
-		p.Bots[key] = gateway.Bot{Agent: bot.Agent, Lookup: directory.Lookup, Limit: bot.Limit}
-	}
-	server := &http.Server{Addr: c.Listen, Handler: p.Handler(upstream), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-	log.Printf("listening on %s", c.Listen)
-	log.Fatal(server.ListenAndServe())
 }
