@@ -1,5 +1,13 @@
 measurement,population,eligible,observed,outcome
-HTTPS discovery,all implementations,10,7,exercised
-Identity attribution,discovery implementations,7,1,reported another identity in one case
+Dictionary positive control,all implementations,10,8,accepted
+Legacy positive control,all implementations,10,8,accepted
+Both positive controls,all implementations,10,6,accepted both
+Multiple signatures,all implementations,10,1,rejected requests with multiple signatures
+Multiple signatures,all implementations,10,3,based the decision on the first signature
+Multiple signatures,all implementations,10,4,required at least one valid trusted signature
+Multiple signatures,all implementations,10,2,required all signatures to verify
 Repeated signed request,all implementations,10,3,rejected the second request
+HTTPS discovery,all implementations,10,7,exercised
+Identity attribution,discovery implementations,7,1,reported another identity in one measured case
+Key removal and caching,discovery implementations,7,6,accepted the removed key until cache expiry
 Directory fault controls,negative control requests,1974,1974,rejected

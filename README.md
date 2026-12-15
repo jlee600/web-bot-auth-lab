@@ -4,9 +4,16 @@ How consistently do verifiers identify a signed bot request? The [study](researc
 
 ## Verifier study
 
-- [Compare the ten pinned versions](research/verifiers.csv) and [supported request formats](research/formats.md).
-- Seven implementations participated in HTTPS key discovery. One attributed a correctly signed request to another identity in a measured case.
-- During directory faults, the seven rejected all **1,974 negative controls**. The [results table](research/findings.md) includes denominators and outcomes.
+Ten open-source implementations were evaluated across eight suites, with seven implementations in HTTPS discovery. The study compared 39 behaviors and checked how often the observed differences persisted across re-runs, a second machine, and one newer verifier build.
+
+| Finding | Result |
+|---|---|
+| Wire-format compatibility | Eight verifiers accepted each valid baseline. Six accepted both. |
+| Multiple-signature policy | Four request-level policies across ten implementations. |
+| Directory trust | One reported the wrong identity for a correctly signed request. All 1,974 negative controls were rejected during key-directory faults. |
+| Repeat runs | Zero differences in the recorded core-suite comparisons on Windows and macOS. The later local build agreed in 359 of 365 cases. |
+
+The [study guide](research/README.md) links the methodology, per-suite findings, controlled re-runs, and the data behind the counts. The [design notes](research/design-notes.md) connect those observations to the gateway's trust, caching, and quota policies.
 
 ## Run the demo
 
