@@ -1,0 +1,17 @@
+{
+  "Listen": "127.0.0.1:8080",
+  "Upstream": "http://127.0.0.1:9000",
+  "Redis": "127.0.0.1:6379",
+  "Namespace": "catalog",
+  "WindowSeconds": 60,
+  "CacheSeconds": 30,
+  "Anonymous": 20,
+  "Shadow": false,
+  "Bots": [
+    {
+      "Agent": "https://catalog.example",
+      "Directory": "https://catalog.example/.well-known/http-message-signatures-directory",
+      "Limit": 100
+    }
+  ]
+}
