@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -50,6 +51,7 @@ func (p Policy) Handler(upstream *url.URL) http.Handler {
 				http.Error(w, "rate limit exceeded", 429)
 				return
 			}
+			slog.Info("request over shadow quota", "identity", id, "limit", limit)
 			w.Header().Set("X-Bot-Decision", "would-limit")
 		}
 		proxy.ServeHTTP(w, r)
