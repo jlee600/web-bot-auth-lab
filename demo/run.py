@@ -9,6 +9,8 @@ import time
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("mode", choices=("demo", "bench"))
+parser.add_argument("--rates", default="150", help="comma-separated offered requests per second")
+parser.add_argument("--rounds", type=int, default=3, help="benchmark rounds per rate")
 args = parser.parse_args()
 
 with tempfile.TemporaryDirectory() as work:
@@ -27,8 +29,13 @@ with tempfile.TemporaryDirectory() as work:
                     break
             except OSError:
                 time.sleep(0.05)
-        subprocess.run([root / "bin/lab", "-mode", args.mode, "-redis",
-                        f"127.0.0.1:{port}"], check=True)
+        else:
+            raise RuntimeError("Redis did not become ready")
+
+        command = [root / "bin/lab", "-mode", args.mode, "-redis", f"127.0.0.1:{port}"]
+        if args.mode == "bench":
+            command.extend(["-rates", args.rates, "-rounds", str(args.rounds)])
+        subprocess.run(command, check=True)
     finally:
         if proc.poll() is None:
             proc.terminate()

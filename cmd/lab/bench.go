@@ -4,31 +4,28 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"github.com/jlee600/web-bot-auth-lab/internal/lab"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"sort"
 	"sync"
 	"time"
 )
 
-const rate = 150
-const samples = 300
+const rotationRate = 150
 
 type observation struct {
 	elapsed time.Duration
 	ok      bool
 }
 
-func (s *session) measure(name string, round int, targets []string, verified bool, rotate bool) error {
+func (s *session) measure(name string, round, rate int, targets []string, verified bool, rotate bool) error {
 	first := s.site.Key("first")
 	var next ed25519.PrivateKey
 	startQueries := s.site.Queries.Load()
+	samples := rate * 2
 	obs := make([]observation, samples)
 	var wg sync.WaitGroup
 	start := time.Now()
 	for i := range obs {
-		time.Sleep(time.Until(start.Add(time.Duration(i) * time.Second / rate)))
+		time.Sleep(time.Until(start.Add(time.Duration(i) * time.Second / time.Duration(rate))))
 		if rotate && i == 30 {
 			s.site.Add("second")
 			next = s.site.Key("second")
@@ -64,30 +61,47 @@ func (s *session) measure(name string, round int, targets []string, verified boo
 	}
 	return nil
 }
-func (s *session) bench() error {
-	u, _ := url.Parse(s.site.Origin.URL)
-	p := httptest.NewServer(httputil.NewSingleHostReverseProxy(u))
-	defer p.Close()
-	fmt.Println("mode,round,offered_rps,requests,achieved_rps,p99_ms,key_fetches,unexpected")
-	for round := 1; round <= 3; round++ {
-		modes := []string{"proxy", "uncached", "cached"}
-		for j := range modes {
-			mode := modes[(round-1+j)%len(modes)]
-			urls := []string{p.URL}
-			if mode != "proxy" {
-				ttl := 60
-				if mode == "uncached" {
-					ttl = 0
-				}
-				group := fmt.Sprintf("%s-%d", mode, round)
-				a, b := s.start(group, ttl, 10000, false), s.start(group, ttl, 10000, false)
-				urls = []string{a.URL, b.URL}
+func (s *session) measurePair(exe, mode string, rate, round int) error {
+	var replicas []*lab.Replica
+	defer func() {
+		for _, replica := range replicas {
+			replica.Close()
+		}
+	}()
+	for i := 0; i < 2; i++ {
+		var replica *lab.Replica
+		var err error
+		if mode == "proxy" {
+			replica, err = s.site.StartBaseline(exe)
+		} else {
+			ttl := 60
+			if mode == "uncached" {
+				ttl = 0
 			}
-			if e := s.measure(mode, round, urls, mode != "proxy", false); e != nil {
-				return e
+			group := fmt.Sprintf("%s:%s-%d-%d", s.ns, mode, rate, round)
+			replica, err = s.site.Start(s.binary, s.redis, group, ttl, 10000, false)
+		}
+		if err != nil {
+			return err
+		}
+		replicas = append(replicas, replica)
+	}
+	return s.measure(mode, round, rate, []string{replicas[0].URL, replicas[1].URL}, mode != "proxy", false)
+}
+
+func (s *session) bench(exe string, rates []int, rounds int) error {
+	fmt.Println("mode,round,offered_rps,requests,achieved_rps,p99_ms,key_fetches,unexpected")
+	modes := []string{"proxy", "uncached", "cached"}
+	for _, rate := range rates {
+		for round := 1; round <= rounds; round++ {
+			for i := range modes {
+				mode := modes[(round-1+i)%len(modes)]
+				if err := s.measurePair(exe, mode, rate, round); err != nil {
+					return fmt.Errorf("%s at %d requests/sec, round %d: %w", mode, rate, round, err)
+				}
 			}
 		}
 	}
 	a, b := s.start("rotation-load", 1, 10000, false), s.start("rotation-load", 1, 10000, false)
-	return s.measure("rotation", 1, []string{a.URL, b.URL}, true, true)
+	return s.measure("rotation", 1, rotationRate, []string{a.URL, b.URL}, true, true)
 }

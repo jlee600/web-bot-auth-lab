@@ -10,5 +10,6 @@ test:
 demo: build
 	@python3 demo/run.py demo
 
-bench: build
-	@python3 demo/run.py bench
+bench:
+	@$(MAKE) --no-print-directory build >&2
+	@python3 demo/run.py bench $(BENCH_ARGS)

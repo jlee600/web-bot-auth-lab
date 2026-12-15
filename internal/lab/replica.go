@@ -19,13 +19,20 @@ type Replica struct {
 	cmd *exec.Cmd
 }
 
+func availableAddress() (string, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	defer listener.Close()
+	return listener.Addr().String(), nil
+}
+
 func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) (*Replica, error) {
-	listener, e := net.Listen("tcp", "127.0.0.1:0")
+	addr, e := availableAddress()
 	if e != nil {
 		return nil, e
 	}
-	addr := listener.Addr().String()
-	listener.Close()
 	cfg := map[string]any{"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace, "WindowSeconds": 60, "CacheSeconds": ttl, "Anonymous": quota, "Shadow": shadow, "CA": filepath.Join(s.Root, "directory.pem"), "Bots": []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": quota}}}
 	data, e := json.Marshal(cfg)
 	if e != nil {
@@ -35,10 +42,22 @@ func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) 
 	if e = os.WriteFile(file, data, 0600); e != nil {
 		return nil, e
 	}
-	cmd := exec.Command(bin, "-config", file)
+	return startReplica(addr, bin, "-config", file)
+}
+
+func (s *Site) StartBaseline(bin string) (*Replica, error) {
+	addr, err := availableAddress()
+	if err != nil {
+		return nil, err
+	}
+	return startReplica(addr, bin, "-mode", "baseline", "-listen", addr, "-upstream", s.Origin.URL)
+}
+
+func startReplica(addr, bin string, args ...string) (*Replica, error) {
+	cmd := exec.Command(bin, args...)
 	cmd.Stderr = os.Stderr
-	if e = cmd.Start(); e != nil {
-		return nil, e
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
 	r := &Replica{"http://" + addr, cmd}
 	for i := 0; i < 100; i++ {
@@ -50,7 +69,7 @@ func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) 
 		time.Sleep(20 * time.Millisecond)
 	}
 	r.Close()
-	return nil, fmt.Errorf("gateway did not listen on %s", addr)
+	return nil, fmt.Errorf("replica did not listen on %s", addr)
 }
 func (r *Replica) Close() { r.cmd.Process.Kill(); r.cmd.Wait() }
 
