@@ -1,0 +1,17 @@
+name: Checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+      - run: sudo apt-get update && sudo apt-get install -y redis-server
+      - run: make test
+      - run: go vet ./...
+      - run: make demo
+      - run: python3 research/render.py | diff - research/findings.md
