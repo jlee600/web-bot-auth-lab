@@ -1,0 +1,5 @@
+measurement,population,eligible,observed,outcome
+HTTPS discovery,all implementations,10,7,exercised
+Identity attribution,discovery implementations,7,1,reported another identity in one case
+Repeated signed request,all implementations,10,3,rejected the second request
+Directory fault controls,negative control requests,1974,1974,rejected
