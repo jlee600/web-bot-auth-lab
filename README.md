@@ -29,6 +29,19 @@ make test
 make bench
 ```
 
+## Request flow
+
+```mermaid
+flowchart LR
+    Client[Client] --> Gateway[Gateway instance]
+    Registry[Bot registry] --> Gateway
+    Gateway -->|Fetch configured public keys| Directory[HTTPS key directory]
+    Gateway -->|Count requests by identity| Redis[(Shared Redis)]
+    Gateway -->|Forward allowed request| Origin[Catalog origin]
+```
+
+The signature check establishes which registered identity signed the request. Redis then applies that identity's quota across all gateway instances. See the [study findings](research/findings.md) for the observations that informed this design.
+
 ## Gateway policy
 
 `bin/gateway -config demo/gateway.example.json` starts the standalone proxy after building it and configuring a reachable upstream, Redis and trusted directory. Registry entries specify the agent identity, HTTPS key source and quota. Anonymous traffic shares its own bucket. The origin receives a gateway-written `X-Verified-Bot` header for a verified request. Deploy the origin behind the gateway if you rely on that header.
