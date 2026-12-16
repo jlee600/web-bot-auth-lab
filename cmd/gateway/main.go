@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jlee600/web-bot-auth-lab/gateway"
+	"github.com/jlee600/web-bot-auth-gateway/gateway"
 	"github.com/redis/go-redis/v9"
 )
 

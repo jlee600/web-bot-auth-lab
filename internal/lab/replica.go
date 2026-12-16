@@ -4,7 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
-	"github.com/jlee600/web-bot-auth-lab/gateway"
+	"github.com/jlee600/web-bot-auth-gateway/gateway"
 	"io"
 	"net"
 	"net/http"

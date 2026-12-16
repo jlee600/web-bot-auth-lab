@@ -1,4 +1,4 @@
-# Web Bot Auth Lab
+# Web Bot Auth Gateway
 
 A Go gateway that verifies signed bot requests and gives registered bots their own rate limits. The gateway sits in front of a site, checks the bot's signature against a configured HTTPS key directory, and counts requests in Redis so the same limit applies across replicas.
 

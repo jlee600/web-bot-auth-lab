@@ -3,7 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"fmt"
-	"github.com/jlee600/web-bot-auth-lab/internal/lab"
+	"github.com/jlee600/web-bot-auth-gateway/internal/lab"
 	"sort"
 	"sync"
 	"time"

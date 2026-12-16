@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jlee600/web-bot-auth-lab/internal/lab"
+	"github.com/jlee600/web-bot-auth-gateway/internal/lab"
 	"log"
 	"os"
 	"path/filepath"

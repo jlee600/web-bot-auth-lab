@@ -1,4 +1,4 @@
-module github.com/jlee600/web-bot-auth-lab
+module github.com/jlee600/web-bot-auth-gateway
 
 go 1.23
 
