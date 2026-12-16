@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
@@ -20,10 +21,11 @@ const (
 )
 
 type benchOptions struct {
-	duration time.Duration
-	warmup   time.Duration
-	modes    []string
-	rotation bool
+	duration   time.Duration
+	warmup     time.Duration
+	modes      []string
+	rotation   bool
+	profileDir string
 }
 
 type observation struct {
@@ -131,7 +133,7 @@ func (s *session) measureMode(out *csv.Writer, exe, mode string, rate, round int
 	if mode == "direct" {
 		targets = []string{s.site.Origin.URL}
 	} else {
-		for range 2 {
+		for i := range 2 {
 			var replica *lab.Replica
 			var err error
 			if mode == "proxy" {
@@ -143,7 +145,13 @@ func (s *session) measureMode(out *csv.Writer, exe, mode string, rate, round int
 				}
 				quota := rate * int((options.warmup+options.duration)/time.Second)
 				namespace := fmt.Sprintf("%s:%s-%d-%d", s.ns, mode, rate, round)
-				replica, err = s.site.Start(s.binary, s.redis, namespace, ttl, quota, false)
+				settings := lab.GatewayOptions{
+					CacheSeconds: ttl, WindowSeconds: 60, BotLimit: quota, AnonymousLimit: quota,
+				}
+				if options.profileDir != "" {
+					settings.Profile = filepath.Join(options.profileDir, fmt.Sprintf("%s-%d-%d-replica-%d.pprof", mode, rate, round, i+1))
+				}
+				replica, err = s.site.StartGateway(s.binary, s.redis, namespace, settings)
 			}
 			if err != nil {
 				return err

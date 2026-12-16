@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ func execute() error {
 	warmup := flag.Int("warmup", 0, "seconds of warmup per round")
 	modes := flag.String("modes", "direct,proxy,uncached,cached", "comma-separated benchmark modes")
 	rotation := flag.Bool("rotation", true, "include the key rotation run")
+	profileDir := flag.String("profile-dir", "", "write diagnostic CPU profiles to a new directory")
 	rates := flag.String("rates", "150", "comma-separated offered requests per second")
 	rounds := flag.Int("rounds", 3, "benchmark rounds per rate")
 	listen := flag.String("listen", "", "baseline listener")
@@ -127,16 +129,40 @@ func execute() error {
 			}
 			seen[name], selected[i] = true, name
 		}
+		if *profileDir != "" {
+			profile, err := startDriverProfile(*profileDir)
+			if err != nil {
+				return err
+			}
+			defer profile.Close()
+			defer pprof.StopCPUProfile()
+		}
 		return s.bench(exe, offered, *rounds, benchOptions{
-			duration: time.Duration(*duration) * time.Second,
-			warmup:   time.Duration(*warmup) * time.Second,
-			modes:    selected,
-			rotation: *rotation,
+			duration:   time.Duration(*duration) * time.Second,
+			warmup:     time.Duration(*warmup) * time.Second,
+			modes:      selected,
+			rotation:   *rotation,
+			profileDir: *profileDir,
 		})
 	default:
 		return fmt.Errorf("unknown mode %q", *mode)
 	}
 }
+func startDriverProfile(directory string) (*os.File, error) {
+	if err := os.Mkdir(directory, 0700); err != nil {
+		return nil, err
+	}
+	profile, err := os.Create(filepath.Join(directory, "driver.pprof"))
+	if err != nil {
+		return nil, err
+	}
+	if err := pprof.StartCPUProfile(profile); err != nil {
+		profile.Close()
+		return nil, err
+	}
+	return profile, nil
+}
+
 func main() {
 	if e := execute(); e != nil {
 		log.Fatal(e)

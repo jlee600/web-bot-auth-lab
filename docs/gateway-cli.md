@@ -42,3 +42,7 @@ The directory URL comes from the registration, so an incoming request cannot sup
 | The request uses an unsupported method or has a body | Return HTTP 405. |
 
 Keep the origin behind the gateway when it relies on `X-Verified-Bot`. The gateway owns that header on forwarded requests.
+
+### Profile CPU usage
+
+Start the gateway with `bin/gateway serve -config demo/gateway.example.json -cpu-profile gateway.pprof`. Stop it with SIGINT or SIGTERM to flush the profile, then inspect it with `go tool pprof -top gateway.pprof`.

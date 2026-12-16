@@ -8,7 +8,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"runtime/pprof"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jlee600/web-bot-auth-gateway/gateway"
@@ -19,7 +22,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, `Bot Identity Gateway
 
 Usage:
-  gateway serve    [-config gateway.json]
+  gateway serve    [-config gateway.json] [-cpu-profile FILE]
   gateway validate [-config gateway.json]
   gateway help
 
@@ -47,9 +50,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("gateway "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	path := flags.String("config", "gateway.json", "path to the gateway configuration")
+	var profilePath string
+	if command == "serve" {
+		flags.StringVar(&profilePath, "cpu-profile", "", "write a local CPU profile on exit")
+	}
 	flags.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: gateway %s [-config gateway.json]\n", command)
-		fmt.Fprintln(stderr, "  -config string  Configuration file (default gateway.json)")
+		flags.SetOutput(stderr)
+		flags.PrintDefaults()
+		flags.SetOutput(io.Discard)
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -73,10 +82,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Valid configuration (%s mode, bot count %d).\n", mode, len(cfg.Bots))
 		return nil
 	}
-	return serve(cfg)
+	return serve(cfg, profilePath)
 }
 
-func serve(cfg config) error {
+func serve(cfg config, profilePath string) error {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	defer transport.CloseIdleConnections()
 	if cfg.directoryTLS != nil {
@@ -112,7 +121,40 @@ func serve(cfg config) error {
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
 	}
 	log.Printf("listening on %s", cfg.Listen)
-	return server.ListenAndServe()
+	if profilePath == "" {
+		return server.ListenAndServe()
+	}
+	return serveWithProfile(server, profilePath)
+}
+
+func serveWithProfile(server *http.Server, path string) error {
+	profile, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer profile.Close()
+	if err := pprof.StartCPUProfile(profile); err != nil {
+		return err
+	}
+	defer pprof.StopCPUProfile()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-stop:
+			_ = server.Close()
+		case <-done:
+		}
+	}()
+	err = server.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func main() {

@@ -20,6 +20,18 @@ The driver schedules requests independently of completions and times each succes
 
 The summary reports the highest sampled rate for which every round met the requested p99 target, completed at least 99% of scheduled requests within the window, and had zero drops and unexpected outcomes. Use nearby offered rates to narrow down the capacity at a given SLO. The achieved rate and scheduling lag help distinguish server delay from the load driver's own limits. Use `--require-clean` for a low-load CI run.
 
+### CPU profiles
+
+Run profiling separately from the timings used in a comparison. The directory must be new.
+
+```sh
+make bench BENCH_ARGS='--rates 1500 --duration 10 --warmup 2 --rounds 1 --modes cached --no-rotation --profile-dir profiles' > profile-run.csv
+go tool pprof -top profiles/cached-1500-1-replica-1.pprof
+go tool pprof -top profiles/driver.pprof
+```
+
+The driver profile includes request signing and the local origin. Each gateway replica writes its own profile when stopped. To profile a gateway started manually, pass `-cpu-profile FILE` to `gateway serve` and stop it with SIGINT or SIGTERM. These are CPU samples and do not capture time spent waiting on Redis or the network.
+
 ## Shared quota under concurrent load
 
 ```sh

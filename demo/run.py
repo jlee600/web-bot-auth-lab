@@ -14,6 +14,7 @@ parser.add_argument("--rounds", type=int, default=3, help="benchmark rounds per 
 parser.add_argument("--duration", type=int, default=2, help="measured seconds per round")
 parser.add_argument("--warmup", type=int, default=0, help="warmup seconds per round")
 parser.add_argument("--modes", default="direct,proxy,uncached,cached", help="comma-separated benchmark modes")
+parser.add_argument("--profile-dir", help="new directory for diagnostic CPU profiles")
 parser.add_argument("--no-rotation", action="store_true", help="skip the separate rotation run")
 parser.add_argument("--attempts", type=int, default=200, help="requests per identity and replica in the quota check")
 parser.add_argument("--bot-limit", type=int, default=100, help="signed bot quota per window")
@@ -45,6 +46,8 @@ with tempfile.TemporaryDirectory() as work:
             command.extend(["-rates", args.rates, "-rounds", str(args.rounds),
                             "-duration", str(args.duration), "-warmup", str(args.warmup),
                             "-modes", args.modes, f"-rotation={'false' if args.no_rotation else 'true'}"])
+            if args.profile_dir:
+                command.extend(["-profile-dir", args.profile_dir])
         if args.mode == "quota":
             command.extend(["-rounds", str(args.rounds), "-attempts", str(args.attempts),
                             "-bot-limit", str(args.bot_limit), "-anonymous-limit", str(args.anonymous_limit),

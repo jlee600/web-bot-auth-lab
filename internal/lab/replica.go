@@ -10,14 +10,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/jlee600/web-bot-auth-gateway/gateway"
 )
 
 type Replica struct {
-	URL string
-	cmd *exec.Cmd
+	URL      string
+	cmd      *exec.Cmd
+	profiled bool
 }
 
 func availableAddress() (string, error) {
@@ -38,6 +40,7 @@ func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) 
 type GatewayOptions struct {
 	CacheSeconds, WindowSeconds, BotLimit, AnonymousLimit int
 	Shadow                                                bool
+	Profile                                               string
 }
 
 func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOptions) (*Replica, error) {
@@ -60,7 +63,11 @@ func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOption
 	if e = os.WriteFile(file, data, 0600); e != nil {
 		return nil, e
 	}
-	return startReplica(addr, bin, "serve", "-config", file)
+	args := []string{"serve", "-config", file}
+	if settings.Profile != "" {
+		args = append(args, "-cpu-profile", settings.Profile)
+	}
+	return startReplica(addr, bin, settings.Profile != "", args...)
 }
 
 func (s *Site) StartBaseline(bin string) (*Replica, error) {
@@ -68,16 +75,16 @@ func (s *Site) StartBaseline(bin string) (*Replica, error) {
 	if err != nil {
 		return nil, err
 	}
-	return startReplica(addr, bin, "-mode", "baseline", "-listen", addr, "-upstream", s.Origin.URL)
+	return startReplica(addr, bin, false, "-mode", "baseline", "-listen", addr, "-upstream", s.Origin.URL)
 }
 
-func startReplica(addr, bin string, args ...string) (*Replica, error) {
+func startReplica(addr, bin string, profiled bool, args ...string) (*Replica, error) {
 	cmd := exec.Command(bin, args...)
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	r := &Replica{URL: "http://" + addr, cmd: cmd}
+	r := &Replica{URL: "http://" + addr, cmd: cmd, profiled: profiled}
 	for i := 0; i < 100; i++ {
 		conn, e := net.DialTimeout("tcp", addr, 30*time.Millisecond)
 		if e == nil {
@@ -90,8 +97,24 @@ func startReplica(addr, bin string, args ...string) (*Replica, error) {
 	return nil, fmt.Errorf("replica did not listen on %s", addr)
 }
 func (r *Replica) Close() time.Duration {
-	_ = r.cmd.Process.Kill()
-	_ = r.cmd.Wait()
+	if r.profiled && r.cmd.Process.Signal(syscall.SIGTERM) == nil {
+		done := make(chan struct{})
+		go func() {
+			_ = r.cmd.Wait()
+			close(done)
+		}()
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			_ = r.cmd.Process.Kill()
+			<-done
+		}
+	} else {
+		_ = r.cmd.Process.Kill()
+		_ = r.cmd.Wait()
+	}
 	if state := r.cmd.ProcessState; state != nil {
 		return state.UserTime() + state.SystemTime()
 	}
