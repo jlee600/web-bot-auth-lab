@@ -33,6 +33,10 @@ func (s *session) start(group string, ttl, quota int, shadow bool) *lab.Replica 
 func execute() error {
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
 	mode := flag.String("mode", "demo", "demo or bench")
+	duration := flag.Int("duration", 2, "seconds of measured load per round")
+	warmup := flag.Int("warmup", 0, "seconds of warmup per round")
+	modes := flag.String("modes", "direct,proxy,uncached,cached", "comma-separated benchmark modes")
+	rotation := flag.Bool("rotation", true, "include the key rotation run")
 	rates := flag.String("rates", "150", "comma-separated offered requests per second")
 	rounds := flag.Int("rounds", 3, "benchmark rounds per rate")
 	listen := flag.String("listen", "", "baseline listener")
@@ -77,15 +81,42 @@ func execute() error {
 		var offered []int
 		for _, value := range strings.Split(*rates, ",") {
 			rate, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil || rate < 1 || rate > 1000 {
-				return fmt.Errorf("invalid offered rate %q (expected 1 to 1000)", value)
+			if err != nil || rate < 1 || rate > 20000 {
+				return fmt.Errorf("invalid offered rate %q (expected 1 to 20000)", value)
 			}
 			offered = append(offered, rate)
 		}
 		if *rounds < 1 || *rounds > 20 {
 			return fmt.Errorf("rounds must be between 1 and 20")
 		}
-		return s.bench(exe, offered, *rounds)
+		if *duration < 1 || *duration > 300 || *warmup < 0 || *warmup > 60 {
+			return fmt.Errorf("duration must be between 1 and 300 seconds and warmup between 0 and 60 seconds")
+		}
+		for _, rate := range offered {
+			if rate*max(*duration, *warmup) > maxSamples {
+				return fmt.Errorf("rate and duration schedule more than %d requests per phase", maxSamples)
+			}
+		}
+		selected := strings.Split(*modes, ",")
+		seen := make(map[string]bool, len(selected))
+		for i, name := range selected {
+			name = strings.TrimSpace(name)
+			switch name {
+			case "direct", "proxy", "uncached", "cached":
+			default:
+				return fmt.Errorf("unknown benchmark mode %q", name)
+			}
+			if seen[name] {
+				return fmt.Errorf("duplicate benchmark mode %q", name)
+			}
+			seen[name], selected[i] = true, name
+		}
+		return s.bench(exe, offered, *rounds, benchOptions{
+			duration: time.Duration(*duration) * time.Second,
+			warmup:   time.Duration(*warmup) * time.Second,
+			modes:    selected,
+			rotation: *rotation,
+		})
 	default:
 		return fmt.Errorf("unknown mode %q", *mode)
 	}

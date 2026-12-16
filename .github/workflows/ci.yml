@@ -21,7 +21,7 @@ jobs:
       - name: Check benchmark output
         run: |
           make bench BENCH_ARGS='--rates 25 --rounds 1' > benchmark.csv
-          python3 experiments/summarize.py benchmark.csv
+          python3 experiments/summarize.py benchmark.csv --require-clean
       - name: Run the Compose demo
         run: docker compose run --build --rm demo
       - name: Stop Compose services

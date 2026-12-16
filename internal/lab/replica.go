@@ -71,9 +71,22 @@ func startReplica(addr, bin string, args ...string) (*Replica, error) {
 	r.Close()
 	return nil, fmt.Errorf("replica did not listen on %s", addr)
 }
-func (r *Replica) Close() { r.cmd.Process.Kill(); r.cmd.Wait() }
+func (r *Replica) Close() time.Duration {
+	_ = r.cmd.Process.Kill()
+	_ = r.cmd.Wait()
+	if state := r.cmd.ProcessState; state != nil {
+		return state.UserTime() + state.SystemTime()
+	}
+	return 0
+}
 
-var Client = &http.Client{Timeout: 5 * time.Second}
+var Client = &http.Client{
+	Timeout: 5 * time.Second,
+	Transport: &http.Transport{
+		DialContext:  (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+		MaxIdleConns: 256, MaxIdleConnsPerHost: 128, IdleConnTimeout: 30 * time.Second,
+	},
+}
 
 func Request(url, id string, key ed25519.PrivateKey) (int, string, string, error) {
 	r, e := http.NewRequest("GET", url+"/catalog", nil)

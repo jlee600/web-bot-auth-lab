@@ -7,6 +7,19 @@ make bench BENCH_ARGS='--rates 75,150,300 --rounds 3' > benchmark.csv
 python3 experiments/summarize.py benchmark.csv
 ```
 
+## Load sweeps
+
+```sh
+make bench BENCH_ARGS='--rates 300,750,1500,3000 --duration 10 --warmup 2 --rounds 3 --modes direct,proxy,cached --no-rotation' > sweep.csv
+python3 experiments/summarize.py sweep.csv --slo-ms 20
+```
+
+Each mode uses the same signed workload and origin. The direct mode skips the proxy. The proxy and gateway modes run two separate processes. Select `uncached` to make the gateways fetch the directory on every request. Use zero warmup to count cold fetches.
+
+The driver schedules requests independently of completions and times each successful response from its planned send time, including signing and reading the response. The CSV records scheduling lag, requests dropped when the driver hits its in-flight cap or misses the send window, and successful completions inside the measured window. The p50, p95, and p99 describe successful responses, including those that finish after the window. Gateway and proxy CPU seconds cover both child processes from startup through warmup and drain. Peak RSS is the highest sum sampled every 500 ms when `ps` is available. Both resource fields exclude Redis and the driver, which also hosts the origin and key directory.
+
+The summary reports the highest sampled rate for which every round met the requested p99 target, completed at least 99% of scheduled requests within the window, and had zero drops and unexpected outcomes. Use nearby offered rates to narrow down the capacity at a given SLO. The achieved rate and scheduling lag help distinguish server delay from the load driver's own limits. Use `--require-clean` for a low-load CI run.
+
 ## Matched replicas
 
 Measured over loopback on macOS 26.6.2 (arm64) with Go 1.27.5 and Redis 8.12.2. Each p99 below is the median of the three round-level p99 values.
