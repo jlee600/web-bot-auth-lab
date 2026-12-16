@@ -3,17 +3,17 @@ package main
 import (
 	"flag"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"strconv"
-	"strings"
-
-	"github.com/jlee600/web-bot-auth-gateway/internal/lab"
-	"log"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jlee600/web-bot-auth-gateway/internal/lab"
 )
 
 type session struct {
@@ -32,7 +32,11 @@ func (s *session) start(group string, ttl, quota int, shadow bool) *lab.Replica 
 }
 func execute() error {
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
-	mode := flag.String("mode", "demo", "demo or bench")
+	mode := flag.String("mode", "demo", "demo, bench, or quota")
+	botLimit := flag.Int("bot-limit", 100, "signed bot requests allowed per quota window")
+	anonymousLimit := flag.Int("anonymous-limit", 25, "anonymous requests allowed per quota window")
+	attempts := flag.Int("attempts", 200, "requests sent per identity and replica in each quota window")
+	window := flag.Int("window", 3, "quota window length in seconds")
 	duration := flag.Int("duration", 2, "seconds of measured load per round")
 	warmup := flag.Int("warmup", 0, "seconds of warmup per round")
 	modes := flag.String("modes", "direct,proxy,uncached,cached", "comma-separated benchmark modes")
@@ -75,15 +79,27 @@ func execute() error {
 		}
 	}()
 	switch *mode {
+	case "quota":
+		if *rounds < 1 || *rounds > 20 || *window < 1 || *window > 60 ||
+			*attempts > 1000 || *botLimit < 1 || *anonymousLimit < 1 ||
+			*attempts <= max(*botLimit, *anonymousLimit) {
+			return fmt.Errorf("quota requires 1 to 20 rounds, a 1 to 60 second window, and attempts greater than both positive limits and at most 1000")
+		}
+		return s.measureQuota(*rounds, *window, *attempts, *botLimit, *anonymousLimit)
 	case "demo":
 		return s.demo()
 	case "bench":
 		var offered []int
+		seenRates := make(map[int]bool)
 		for _, value := range strings.Split(*rates, ",") {
 			rate, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || rate < 1 || rate > 20000 {
 				return fmt.Errorf("invalid offered rate %q (expected 1 to 20000)", value)
 			}
+			if seenRates[rate] {
+				return fmt.Errorf("duplicate offered rate %d", rate)
+			}
+			seenRates[rate] = true
 			offered = append(offered, rate)
 		}
 		if *rounds < 1 || *rounds > 20 {

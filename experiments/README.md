@@ -20,6 +20,16 @@ The driver schedules requests independently of completions and times each succes
 
 The summary reports the highest sampled rate for which every round met the requested p99 target, completed at least 99% of scheduled requests within the window, and had zero drops and unexpected outcomes. Use nearby offered rates to narrow down the capacity at a given SLO. The achieved rate and scheduling lag help distinguish server delay from the load driver's own limits. Use `--require-clean` for a low-load CI run.
 
+## Shared quota under concurrent load
+
+```sh
+make quota QUOTA_ARGS='--rounds 5 --window 3 --attempts 200 --bot-limit 100 --anonymous-limit 25' > quota.csv
+```
+
+Two independent gateways use the same Redis namespace. Each replica sends the same number of requests per identity from one concurrent burst. The bot signs with the local fixture key. Anonymous traffic uses its own counter. Between bursts the runner waits for both Redis keys to expire, then reuses the same namespace and bot identity.
+
+Within each window, the runner checks the exact number of allowed and limited responses, the identity on allowed responses, and both Redis counter values. A burst that outlasts its quota window is an invalid measurement. The Redis script call count comes from the isolated Redis instance's `INFO commandstats` before and after the burst. It includes both identities and is repeated on their two CSV rows. Sum this field once per round.
+
 ## Matched replicas
 
 Measured over loopback on macOS 26.6.2 (arm64) with Go 1.27.5 and Redis 8.12.2. Each p99 below is the median of the three round-level p99 values.

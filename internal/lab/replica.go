@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
-	"github.com/jlee600/web-bot-auth-gateway/gateway"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/jlee600/web-bot-auth-gateway/gateway"
 )
 
 type Replica struct {
@@ -29,11 +30,28 @@ func availableAddress() (string, error) {
 }
 
 func (s *Site) Start(bin, redis, namespace string, ttl, quota int, shadow bool) (*Replica, error) {
+	return s.StartGateway(bin, redis, namespace, GatewayOptions{
+		CacheSeconds: ttl, WindowSeconds: 60, BotLimit: quota, AnonymousLimit: quota, Shadow: shadow,
+	})
+}
+
+type GatewayOptions struct {
+	CacheSeconds, WindowSeconds, BotLimit, AnonymousLimit int
+	Shadow                                                bool
+}
+
+func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOptions) (*Replica, error) {
 	addr, e := availableAddress()
 	if e != nil {
 		return nil, e
 	}
-	cfg := map[string]any{"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace, "WindowSeconds": 60, "CacheSeconds": ttl, "Anonymous": quota, "Shadow": shadow, "CA": filepath.Join(s.Root, "directory.pem"), "Bots": []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": quota}}}
+	cfg := map[string]any{
+		"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace,
+		"WindowSeconds": settings.WindowSeconds, "CacheSeconds": settings.CacheSeconds,
+		"Anonymous": settings.AnonymousLimit, "Shadow": settings.Shadow,
+		"CA":   filepath.Join(s.Root, "directory.pem"),
+		"Bots": []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
+	}
 	data, e := json.Marshal(cfg)
 	if e != nil {
 		return nil, e
@@ -59,7 +77,7 @@ func startReplica(addr, bin string, args ...string) (*Replica, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	r := &Replica{"http://" + addr, cmd}
+	r := &Replica{URL: "http://" + addr, cmd: cmd}
 	for i := 0; i < 100; i++ {
 		conn, e := net.DialTimeout("tcp", addr, 30*time.Millisecond)
 		if e == nil {

@@ -13,6 +13,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y redis-server
       - run: make test
       - run: go vet ./...
+      - run: make quota QUOTA_ARGS='--rounds 2 --attempts 30 --bot-limit 20 --anonymous-limit 10'
       - run: make demo
       - run: bin/gateway validate -config demo/gateway.example.json
       - run: python3 research/check.py

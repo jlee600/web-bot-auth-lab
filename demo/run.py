@@ -8,13 +8,17 @@ import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("demo", "bench"))
+parser.add_argument("mode", choices=("demo", "bench", "quota"))
 parser.add_argument("--rates", default="150", help="comma-separated offered requests per second")
 parser.add_argument("--rounds", type=int, default=3, help="benchmark rounds per rate")
 parser.add_argument("--duration", type=int, default=2, help="measured seconds per round")
 parser.add_argument("--warmup", type=int, default=0, help="warmup seconds per round")
 parser.add_argument("--modes", default="direct,proxy,uncached,cached", help="comma-separated benchmark modes")
 parser.add_argument("--no-rotation", action="store_true", help="skip the separate rotation run")
+parser.add_argument("--attempts", type=int, default=200, help="requests per identity and replica in the quota check")
+parser.add_argument("--bot-limit", type=int, default=100, help="signed bot quota per window")
+parser.add_argument("--anonymous-limit", type=int, default=25, help="anonymous quota per window")
+parser.add_argument("--window", type=int, default=3, help="quota window in seconds")
 args = parser.parse_args()
 
 with tempfile.TemporaryDirectory() as work:
@@ -41,6 +45,10 @@ with tempfile.TemporaryDirectory() as work:
             command.extend(["-rates", args.rates, "-rounds", str(args.rounds),
                             "-duration", str(args.duration), "-warmup", str(args.warmup),
                             "-modes", args.modes, f"-rotation={'false' if args.no_rotation else 'true'}"])
+        if args.mode == "quota":
+            command.extend(["-rounds", str(args.rounds), "-attempts", str(args.attempts),
+                            "-bot-limit", str(args.bot_limit), "-anonymous-limit", str(args.anonymous_limit),
+                            "-window", str(args.window)])
         subprocess.run(command, check=True)
     finally:
         if proc.poll() is None:

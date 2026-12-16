@@ -1,4 +1,4 @@
-.PHONY: build test demo bench
+.PHONY: build test demo bench quota
 build:
 	mkdir -p bin
 	go build -o bin/gateway ./cmd/gateway
@@ -13,3 +13,7 @@ demo: build
 bench:
 	@$(MAKE) --no-print-directory build >&2
 	@python3 demo/run.py bench $(BENCH_ARGS)
+
+quota:
+	@$(MAKE) --no-print-directory build >&2
+	@python3 demo/run.py quota $(QUOTA_ARGS)
