@@ -86,14 +86,17 @@ The study evaluated **39 behaviors** across ten pinned implementations. Seven pa
 
 [Methods, results, and repeat runs](research/README.md) · [Version manifest](research/verifiers.csv) · [Published result counts](research/results.csv)
 
-## Gateway benchmark
+## Gateway measurements
 
-At **300 offered requests per second** on one Mac, caching reduced directory fetches from **1,800 to 6** across three rounds. Median round-level p99 was **5.98 ms** for the cached gateway and **5.51 ms** for the baseline with the same number of proxy instances. [Raw CSV and experimental method](experiments/README.md).
+The cached gateway handled **1,500 requests/sec with p99 below 20 ms in all three 10-second local rounds**, with no dropped or unexpected requests. Both replicas verified signatures and shared a Redis quota. See the [load sweep](experiments/README.md#load-sweeps) for the direct and plain proxy baselines, tail latency at higher offered rates, and CPU and memory measurements.
+
+In a separate cold-cache comparison, caching reduced HTTPS key lookups from **1,800 to 6** across three rounds at 300 offered requests/sec. The [quota check](experiments/README.md#shared-quota-under-concurrent-load) runs simultaneous signed and anonymous traffic through both replicas and verifies exact quotas and Redis counters.
 
 ```sh
 make test
-make bench BENCH_ARGS='--rates 75,150,300 --rounds 3' > benchmark.csv
-python3 experiments/summarize.py benchmark.csv
+make quota
+make bench BENCH_ARGS='--rates 300,750,1500 --duration 10 --warmup 2 --rounds 3 --modes direct,proxy,cached --no-rotation' > benchmark.csv
+python3 experiments/summarize.py benchmark.csv --slo-ms 20
 ```
 
 ## Scope

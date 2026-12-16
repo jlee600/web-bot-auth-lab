@@ -1,16 +1,9 @@
 # Gateway measurements
 
-The benchmark runs two independent proxy processes for the baseline and two gateway processes for each authenticated mode. All use the same local catalog origin and signed GET workload. Gateway replicas share Redis. The benchmark targets 75, 150, and 300 requests per second, with three two-second rounds at each rate. Each round starts fresh processes and rotates the order of the three modes. Client latency includes request signing and reading the full response.
-
-```sh
-make bench BENCH_ARGS='--rates 75,150,300 --rounds 3' > benchmark.csv
-python3 experiments/summarize.py benchmark.csv
-```
-
 ## Load sweeps
 
 ```sh
-make bench BENCH_ARGS='--rates 300,750,1500,3000 --duration 10 --warmup 2 --rounds 3 --modes direct,proxy,cached --no-rotation' > sweep.csv
+make bench BENCH_ARGS='--rates 300,750,1500,3000,5000,8000 --duration 10 --warmup 2 --rounds 3 --modes direct,proxy,cached --no-rotation' > sweep.csv
 python3 experiments/summarize.py sweep.csv --slo-ms 20
 ```
 
@@ -20,17 +13,38 @@ The driver schedules requests independently of completions and times each succes
 
 The summary reports the highest sampled rate for which every round met the requested p99 target, completed at least 99% of scheduled requests within the window, and had zero drops and unexpected outcomes. Use nearby offered rates to narrow down the capacity at a given SLO. The achieved rate and scheduling lag help distinguish server delay from the load driver's own limits. Use `--require-clean` for a low-load CI run.
 
+### December 16 load sweep
+
+Measured on one Apple M1 Pro with eight cores and 16 GB RAM, macOS 26.6.2, Go 1.27.5, and Redis 8.12.2. Each mode ran three 10-second rounds per offered rate with a two-second warmup. The [CSV](load-sweep.csv) has all 54 rows.
+
+| Offered req/s | Direct median p99 | Plain proxy median p99 | Cached gateway median p99 | Cached gateway worst round p99 | Cached gateway drops across rounds |
+|---:|---:|---:|---:|---:|---:|
+| 300 | 6.819 ms | 8.578 ms | 10.297 ms | 11.127 ms | 0 |
+| 750 | 7.319 ms | 7.497 ms | 6.395 ms | 6.454 ms | 0 |
+| 1,500 | 3.716 ms | 40.332 ms | 5.147 ms | 19.801 ms | 0 |
+| 3,000 | 0.351 ms | 0.761 ms | 0.695 ms | 23.086 ms | 0 |
+| 5,000 | 0.277 ms | 0.524 ms | 70.796 ms | 116.490 ms | 0 |
+| 8,000 | 0.313 ms | 0.858 ms | 1.022 ms | 1.209 ms | 2 |
+
+The cached gateway passed the 20 ms criterion at up to 1,500 requests/sec. At 8,000 offered requests/sec it returned approximately 8,000 successful responses/sec within the measurement window, but the driver missed two scheduled sends across three rounds. The direct baseline missed 1,908 sends in one round at that rate. Some slower rounds had high dispatch lag. The sweep establishes observed performance on this host. It cannot establish a saturation point or a single authentication-only overhead from the p99 differences.
+
+![Response p99 and on-time completion rate across offered loads](load-sweep.png)
+
+With Matplotlib installed, rebuild the chart using `python3 experiments/plot.py experiments/load-sweep.csv load-sweep.png`. Lines are medians, with shading from the minimum to the maximum across rounds.
+
 ### CPU profiles
 
 Run profiling separately from the timings used in a comparison. The directory must be new.
 
 ```sh
-make bench BENCH_ARGS='--rates 1500 --duration 10 --warmup 2 --rounds 1 --modes cached --no-rotation --profile-dir profiles' > profile-run.csv
-go tool pprof -top profiles/cached-1500-1-replica-1.pprof
+make bench BENCH_ARGS='--rates 8000 --duration 10 --warmup 2 --rounds 1 --modes cached --no-rotation --profile-dir profiles' > profile-run.csv
+go tool pprof -top profiles/cached-8000-1-replica-1.pprof
 go tool pprof -top profiles/driver.pprof
 ```
 
 The driver profile includes request signing and the local origin. Each gateway replica writes its own profile when stopped. To profile a gateway started manually, pass `-cpu-profile FILE` to `gateway serve` and stop it with SIGINT or SIGTERM. These are CPU samples and do not capture time spent waiting on Redis or the network.
+
+At 8,000 offered requests/sec in a separate [profiled round](profile-run.csv), the Redis quota path accounted for 20.0% and 19.5% of sampled CPU across the two gateway processes. Signature verification accounted for 10.3% and 8.9%, respectively. Both are cumulative stack percentages for each process. The driver also spent substantial CPU in the Go scheduler and in socket I/O. In this run, the Redis client path used about twice as much gateway CPU as signature verification. Measuring Redis wait time and separating the driver and origin onto their own host would help explain the observed tail latency.
 
 ## Shared quota under concurrent load
 
@@ -38,13 +52,15 @@ The driver profile includes request signing and the local origin. Each gateway r
 make quota QUOTA_ARGS='--rounds 5 --window 3 --attempts 200 --bot-limit 100 --anonymous-limit 25' > quota.csv
 ```
 
-Two independent gateways use the same Redis namespace. Each replica sends the same number of requests per identity from one concurrent burst. The bot signs with the local fixture key. Anonymous traffic uses its own counter. Between bursts the runner waits for both Redis keys to expire, then reuses the same namespace and bot identity.
+Two independent gateways use the same Redis namespace. The driver sends the same number of requests per identity to each replica in one concurrent burst. The bot signs with the local fixture key. Anonymous traffic uses its own counter. Between bursts the runner waits for both Redis keys to expire, then reuses the same namespace and bot identity.
 
 Within each window, the runner checks the exact number of allowed and limited responses, the identity on allowed responses, and both Redis counter values. A burst that outlasts its quota window is an invalid measurement. The Redis script call count comes from the isolated Redis instance's `INFO commandstats` before and after the burst. It includes both identities and is repeated on their two CSV rows. Sum this field once per round.
 
+Across [five measured windows](quota-run.csv), 625 of 4,000 requests passed and 3,375 returned HTTP 429. Each window allowed exactly 100 signed and 25 anonymous requests across both replicas. The quota was never exceeded. The first window recorded 825 Redis script calls for 800 requests, while each of the four subsequent windows recorded 800. Both Redis counters matched the number of attempts in every window.
+
 ## Matched replicas
 
-Measured over loopback on macOS 26.6.2 (arm64) with Go 1.27.5 and Redis 8.12.2. Each p99 below is the median of the three round-level p99 values.
+This earlier cold-cache experiment ran three two-second rounds per rate. Latency was measured from the start of each dispatched request, including signing and reading the response. The two-proxy baseline and both gateway modes used the same local catalog and signed GET workload. Measured over loopback on macOS 26.6.2 (arm64) with Go 1.27.5 and Redis 8.12.2. Each p99 below is the median of the three round-level p99 values.
 
 | Offered req/s | Requests per mode | Proxy p99 | Uncached gateway p99 | Cached gateway p99 | Key fetches, uncached to cached |
 |---:|---:|---:|---:|---:|---:|

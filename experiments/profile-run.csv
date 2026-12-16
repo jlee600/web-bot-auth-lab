@@ -1,0 +1,2 @@
+mode,round,offered_rps,requests,achieved_rps,p99_ms,key_fetches,unexpected,duration_seconds,dispatched,dropped,completed_in_window,p50_ms,p95_ms,dispatch_p99_ms,proxy_cpu_seconds,proxy_peak_rss_kib
+cached,1,8000,80000,7999.6,35.393,0,0,10,79999,1,79996,0.431,2.047,6.424,29.334,92544
