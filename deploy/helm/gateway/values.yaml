@@ -1,0 +1,25 @@
+image: web-bot-auth-gateway:local
+imagePullPolicy: IfNotPresent
+redisImage: redis:8-alpine
+replicaCount: 2
+resources:
+  requests:
+    cpu: 100m
+    memory: 48Mi
+  limits:
+    cpu: "2"
+    memory: 256Mi
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 60
+  scaleDownStabilizationSeconds: 60
+gateway:
+  Listen: ":8080"
+  AdminListen: ":9090"
+  Namespace: kubernetes-lab
+  WindowSeconds: 1
+  CacheSeconds: 60
+  Anonymous: 20000
+  QuotaAlgorithm: gcra

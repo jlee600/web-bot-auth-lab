@@ -1,0 +1,76 @@
+{{- $name := .Release.Name }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}-redis
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: {{ .Values.redisImage | quote }}
+          args: [--save, "", --appendonly, "no"]
+          ports:
+            - {name: redis, containerPort: 6379}
+          readinessProbe:
+            tcpSocket: {port: redis}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-redis
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}-redis
+  ports:
+    - {name: redis, port: 6379, targetPort: redis}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-origin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}-origin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}-origin
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: origin
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          args: [-mode, origin, -listen, ':8080']
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {port: http, path: /catalog}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 65534
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-origin
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}-origin
+  ports:
+    - {name: http, port: 8080, targetPort: http}

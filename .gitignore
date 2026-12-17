@@ -4,3 +4,5 @@ bin/
 __pycache__/
 .DS_Store
 benchmark.csv
+*.pprof
+scale-results/

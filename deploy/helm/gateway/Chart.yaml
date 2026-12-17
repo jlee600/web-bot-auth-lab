@@ -1,0 +1,5 @@
+apiVersion: v2
+name: web-bot-auth-gateway
+description: Web Bot Auth gateway and local Redis and catalog services
+type: application
+version: 0.1.0

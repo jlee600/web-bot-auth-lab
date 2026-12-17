@@ -99,6 +99,12 @@ make bench BENCH_ARGS='--rates 300,750,1500 --duration 10 --warmup 2 --rounds 3 
 python3 experiments/summarize.py benchmark.csv --slo-ms 20
 ```
 
+## Operations
+
+The gateway supports Fixed Window, Token Bucket, and GCRA through Redis. Operators can enable the shared nonce guard, and an explicit stale-key allowance can retain previously verified keys through a brief directory outage. The default Redis outage response is 503. A configured anonymous fallback discards the bot identity when a quota check fails.
+
+[Gateway settings](docs/gateway-cli.md) · [Rate limiter, replay, and reliability measurements](experiments/README.md) · [Compose observability and the Kubernetes chart](deploy/README.md)
+
 ## Scope
 
-The gateway supports a defined Ed25519 profile for bodyless GET requests, covering the method, request target, authority, and selected agent dictionary member. It uses the label `sig1` and a signature lifetime of at most 60 seconds. A valid request can be replayed inside that window, subject to the shared quota. The positive path is exercised by the local demo. The [study](research/README.md) evaluates a wider range of verifier behavior.
+The gateway supports a defined Ed25519 profile for bodyless GET requests, covering the method, request target, authority, and selected agent dictionary member. It uses the label `sig1` and a signature lifetime of at most 60 seconds. With `ReplayProtection` enabled, verified requests must carry a signed nonce and Redis admits each nonce only once per identity. The default profile accepts signed requests without a nonce, subject to the shared quota. The positive path is exercised by the local demo. The [study](research/README.md) evaluates a wider range of verifier behavior.
