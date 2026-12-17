@@ -41,6 +41,7 @@ type GatewayOptions struct {
 	CacheSeconds, WindowSeconds, BotLimit, AnonymousLimit int
 	Shadow                                                bool
 	Profile                                               string
+	QuotaAlgorithm                                        string
 }
 
 func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOptions) (*Replica, error) {
@@ -51,7 +52,7 @@ func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOption
 	cfg := map[string]any{
 		"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace,
 		"WindowSeconds": settings.WindowSeconds, "CacheSeconds": settings.CacheSeconds,
-		"Anonymous": settings.AnonymousLimit, "Shadow": settings.Shadow,
+		"Anonymous": settings.AnonymousLimit, "Shadow": settings.Shadow, "QuotaAlgorithm": settings.QuotaAlgorithm,
 		"CA":   filepath.Join(s.Root, "directory.pem"),
 		"Bots": []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
 	}

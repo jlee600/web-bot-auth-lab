@@ -75,3 +75,13 @@ At 300 offered requests per second, caching cut directory fetches by 99.7%. All 
 A separate run feeds two gateway processes 300 requests at 150 requests per second. With a one-second cache, the directory publishes both keys after request 30 and the client switches signers at request 225. All 300 requests reached the origin under the registered identity. The demo separately checks removal after cache expiry and behavior during a directory outage.
 
 The [initial run](local.csv) used an in-process, single-proxy baseline. It is kept here as a record of the original experiment.
+
+## Rate limiter comparison
+
+```sh
+make limiters LIMITER_ARGS='--rounds 2 --window 2 --attempts 120 --bot-limit 40'
+```
+
+The driver sends 120 signed requests across two replicas in each burst, with a quota of 40 requests per two seconds. It probes the initial allowance, the halfway point, and a fully refilled window. The gateway uses one atomic Redis script per decision after the script is loaded. Token Bucket and GCRA use Redis time for refill and pacing.
+
+In the [local comparison](limiter-comparison.csv), all three admitted 40 requests initially and after full refill in both rounds. Halfway through the window, Fixed Window admitted zero, Token Bucket admitted 20, and GCRA admitted 19. A refill decision depends on the arrival time of each request. After Redis had loaded the scripts, every burst used 120 script calls. Redis reported about 150 bytes for the Token Bucket hash and 96–99 bytes for the other keys under these key names and this Redis build. The CSV also records request p99 across allowed and denied responses. Treat the short burst comparison as a behavioral check.

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jlee600/web-bot-auth-gateway/gateway"
 )
 
 type registration struct {
@@ -24,8 +26,10 @@ type config struct {
 	Listen, Upstream, Redis, CA, Namespace string
 	WindowSeconds, CacheSeconds, Anonymous int
 	Shadow                                 bool
+	QuotaAlgorithm                         string
 	Bots                                   []registration
 
+	limiter      gateway.Limiter
 	upstreamURL  *url.URL
 	directoryTLS *tls.Config
 }
@@ -73,6 +77,15 @@ func (cfg *config) validate() error {
 		return fmt.Errorf("Anonymous must be a positive quota")
 	}
 
+	limiter, err := gateway.ParseLimiter(cfg.QuotaAlgorithm)
+	if err != nil {
+		return err
+	}
+	cfg.limiter = limiter
+	if limiter != gateway.FixedWindow && (cfg.WindowSeconds > 3600 || cfg.Anonymous > 1_000_000) {
+		return fmt.Errorf("token bucket and GCRA require a window of at most one hour and limits of at most 1000000")
+	}
+
 	upstream, err := parseHTTPURL(cfg.Upstream)
 	if err != nil {
 		return fmt.Errorf("Upstream: %w", err)
@@ -89,8 +102,8 @@ func (cfg *config) validate() error {
 		if err != nil || directory.Scheme != "https" {
 			return fmt.Errorf("Bots[%d].Directory must be an HTTPS URL", i)
 		}
-		if bot.Limit < 1 {
-			return fmt.Errorf("Bots[%d].Limit must be a positive quota", i)
+		if bot.Limit < 1 || (limiter != gateway.FixedWindow && bot.Limit > 1_000_000) {
+			return fmt.Errorf("Bots[%d].Limit is outside the range for %s", i, limiter)
 		}
 		if seen[bot.Agent] {
 			return fmt.Errorf("Bots[%d].Agent duplicates an earlier registration", i)

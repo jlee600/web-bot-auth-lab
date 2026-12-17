@@ -104,7 +104,7 @@ func serve(cfg config, profilePath string) error {
 	}
 	window := time.Duration(cfg.WindowSeconds) * time.Second
 	policy := gateway.Policy{
-		Allow: gateway.RedisQuota(store, namespace, window), Anonymous: cfg.Anonymous,
+		Allow: gateway.RedisLimiter(store, namespace, window, cfg.limiter), Anonymous: cfg.Anonymous,
 		Shadow: cfg.Shadow, Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
 	}
 	for _, bot := range cfg.Bots {
