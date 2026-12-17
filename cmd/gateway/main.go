@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -98,6 +99,11 @@ func serve(cfg config, profilePath string) error {
 		WriteTimeout: time.Second, MaxRetries: -1,
 	})
 	defer store.Close()
+	t, err := newTelemetry(cfg)
+	if err != nil {
+		return fmt.Errorf("configure telemetry: %w", err)
+	}
+	defer t.close()
 	namespace := cfg.Namespace + ":enforce"
 	if cfg.Shadow {
 		namespace = cfg.Namespace + ":shadow"
@@ -107,6 +113,12 @@ func serve(cfg config, profilePath string) error {
 		Allow: gateway.RedisLimiter(store, namespace, window, cfg.limiter), Anonymous: cfg.Anonymous,
 		Shadow: cfg.Shadow, QuotaFailOpen: cfg.QuotaOnError == "anonymous", Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
 	}
+	if t.registry != nil {
+		policy.ObserveDecision = t.observeDecision
+	}
+	if t.provider != nil {
+		policy.TraceStage = t.stage
+	}
 	if cfg.ReplayProtection {
 		policy.Remember = gateway.RedisReplay(store, namespace)
 	}
@@ -115,50 +127,66 @@ func serve(cfg config, profilePath string) error {
 			URL: bot.Directory, Client: directoryClient, TTL: time.Duration(cfg.CacheSeconds) * time.Second,
 			StaleTTL: time.Duration(cfg.StaleCacheSeconds) * time.Second,
 		}
+		if t.registry != nil {
+			directory.Observe = t.observeDirectory
+		}
+		directory.TraceStage = policy.TraceStage
 		policy.Bots[fmt.Sprintf("sig1=%q", bot.Agent)] = gateway.Bot{
 			Agent: bot.Agent, Lookup: directory.Lookup, Limit: bot.Limit,
 		}
 	}
 	server := &http.Server{
-		Addr: cfg.Listen, Handler: policy.Handler(cfg.upstreamURL),
+		Addr: cfg.Listen, Handler: t.observeRequests(policy.Handler(cfg.upstreamURL)),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384,
 	}
-	log.Printf("listening on %s", cfg.Listen)
-	if profilePath == "" {
-		return server.ListenAndServe()
+	servers := []*http.Server{server}
+	if cfg.AdminListen != "" {
+		servers = append(servers, &http.Server{
+			Addr: cfg.AdminListen, Handler: t.adminHandler(store, !policy.QuotaFailOpen || cfg.ReplayProtection),
+			ReadHeaderTimeout: 2 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+		})
 	}
-	return serveWithProfile(server, profilePath)
+	if profilePath != "" {
+		profile, err := os.Create(profilePath)
+		if err != nil {
+			return err
+		}
+		defer profile.Close()
+		if err := pprof.StartCPUProfile(profile); err != nil {
+			return err
+		}
+		defer pprof.StopCPUProfile()
+	}
+	return runServers(servers)
 }
 
-func serveWithProfile(server *http.Server, path string) error {
-	profile, err := os.Create(path)
-	if err != nil {
-		return err
+func runServers(servers []*http.Server) error {
+	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	result := make(chan error, len(servers))
+	for _, server := range servers {
+		go func() {
+			log.Printf("listening on %s", server.Addr)
+			result <- server.ListenAndServe()
+		}()
 	}
-	defer profile.Close()
-	if err := pprof.StartCPUProfile(profile); err != nil {
-		return err
+	var serveErr error
+	select {
+	case <-stop.Done():
+	case serveErr = <-result:
 	}
-	defer pprof.StopCPUProfile()
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(stop)
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-stop:
+	ctx, complete := context.WithTimeout(context.Background(), 2*time.Second)
+	defer complete()
+	for _, server := range servers {
+		if err := server.Shutdown(ctx); err != nil {
 			_ = server.Close()
-		case <-done:
 		}
-	}()
-	err = server.ListenAndServe()
-	if errors.Is(err, http.ErrServerClosed) {
+	}
+	if errors.Is(serveErr, http.ErrServerClosed) {
 		return nil
 	}
-	return err
+	return serveErr
 }
 
 func main() {

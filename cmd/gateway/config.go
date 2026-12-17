@@ -30,6 +30,8 @@ type config struct {
 	ReplayProtection                       bool
 	StaleCacheSeconds                      int
 	QuotaOnError                           string
+	AdminListen, TraceEndpoint             string
+	TraceSampleRate                        *float64
 	Bots                                   []registration
 
 	limiter      gateway.Limiter
@@ -62,6 +64,17 @@ func loadConfig(path string) (config, error) {
 func (cfg *config) validate() error {
 	if !validAddress(cfg.Listen) {
 		return fmt.Errorf("Listen must be a host and port")
+	}
+	if cfg.AdminListen != "" && !validAddress(cfg.AdminListen) {
+		return fmt.Errorf("AdminListen must be a host and port")
+	}
+	if cfg.TraceEndpoint != "" {
+		if _, err := parseHTTPURL(cfg.TraceEndpoint); err != nil {
+			return fmt.Errorf("TraceEndpoint: %w", err)
+		}
+	}
+	if cfg.TraceSampleRate != nil && (*cfg.TraceSampleRate < 0 || *cfg.TraceSampleRate > 1) {
+		return fmt.Errorf("TraceSampleRate must be between 0 and 1")
 	}
 	if !validAddress(cfg.Redis) {
 		return fmt.Errorf("Redis must be a host and port")

@@ -1,0 +1,13 @@
+{
+  "Listen": ":8080",
+  "AdminListen": ":9090",
+  "Upstream": "http://origin:8080",
+  "Redis": "redis:6379",
+  "Namespace": "observe",
+  "WindowSeconds": 1,
+  "CacheSeconds": 60,
+  "Anonymous": 100,
+  "QuotaAlgorithm": "gcra",
+  "TraceEndpoint": "http://jaeger:4318/v1/traces",
+  "TraceSampleRate": 1
+}

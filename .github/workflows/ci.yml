@@ -30,3 +30,12 @@ jobs:
       - name: Stop Compose services
         if: always()
         run: docker compose down
+
+      - name: Exercise Prometheus, Grafana, and Jaeger
+        run: |
+          docker build -t web-bot-auth-gateway:local .
+          docker compose -p gateway-observability -f compose.yaml -f deploy/observability/compose.yaml up -d --no-build
+          python3 deploy/check-observability.py
+      - name: Stop the observability stack
+        if: always()
+        run: docker compose -p gateway-observability -f compose.yaml -f deploy/observability/compose.yaml down

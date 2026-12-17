@@ -33,7 +33,7 @@ func (s *session) start(group string, ttl, quota int, shadow bool) *lab.Replica 
 }
 func execute() error {
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
-	mode := flag.String("mode", "demo", "demo, bench, quota, limiters, replay, or reliability")
+	mode := flag.String("mode", "demo", "demo, bench, quota, limiters, replay, reliability, origin, or traffic")
 	botLimit := flag.Int("bot-limit", 100, "signed bot requests allowed per quota window")
 	anonymousLimit := flag.Int("anonymous-limit", 25, "anonymous requests allowed per quota window")
 	attempts := flag.Int("attempts", 200, "requests sent per identity and replica in each quota window")
@@ -49,6 +49,19 @@ func execute() error {
 	upstream := flag.String("upstream", "", "baseline upstream")
 	flag.Parse()
 
+	if *mode == "origin" {
+		if *listen == "" {
+			return fmt.Errorf("origin needs a listener")
+		}
+		return serveLabOrigin(*listen)
+	}
+	if *mode == "traffic" {
+		rate, err := strconv.Atoi(*rates)
+		if err != nil {
+			return fmt.Errorf("traffic expects one offered rate")
+		}
+		return deploymentTraffic(*upstream, rate, *duration)
+	}
 	if *mode == "baseline" {
 		target, err := url.Parse(*upstream)
 		if err != nil || target.Host == "" || *listen == "" {

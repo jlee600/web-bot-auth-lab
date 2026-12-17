@@ -17,11 +17,12 @@ import (
 type JWK struct{ Kty, Crv, Kid, X string }
 type KeySet struct{ Keys []JWK }
 type Directory struct {
-	URL      string
-	TTL      time.Duration
-	StaleTTL time.Duration
-	Client   *http.Client
-	Observe  func(event string)
+	URL        string
+	TTL        time.Duration
+	StaleTTL   time.Duration
+	Client     *http.Client
+	Observe    func(event string)
+	TraceStage StartStage
 
 	mu       sync.Mutex
 	until    time.Time
@@ -32,6 +33,8 @@ type Directory struct {
 }
 
 func (d *Directory) fetch(ctx context.Context) (map[string]ed25519.PublicKey, error) {
+	ctx, end := d.TraceStage.begin(ctx, "directory.fetch")
+	defer end()
 	u, e := url.Parse(d.URL)
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return nil, errors.New("invalid HTTPS directory")
