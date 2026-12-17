@@ -86,6 +86,10 @@ The driver sends 120 signed requests across two replicas in each burst, with a q
 
 In the [local comparison](limiter-comparison.csv), all three admitted 40 requests initially and after full refill in both rounds. Halfway through the window, Fixed Window admitted zero, Token Bucket admitted 20, and GCRA admitted 19. A refill decision depends on the arrival time of each request. After Redis had loaded the scripts, every burst used 120 script calls. Redis reported about 150 bytes for the Token Bucket hash and 96–99 bytes for the other keys under these key names and this Redis build. The CSV also records request p99 across allowed and denied responses. Treat the short burst comparison as a behavioral check.
 
+![Comparing how many requests Fixed Window, Token Bucket, and GCRA admit on each of three bursts](limiter-bursts.png)
+
+Regenerate this figure and the [kind autoscaling figure](kind-autoscaling.png) from the checked-in CSVs with `python3 experiments/plot_operations.py` and Matplotlib.
+
 ## Replay protection
 
 ```sh

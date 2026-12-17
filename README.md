@@ -1,110 +1,92 @@
 # Web Bot Auth Gateway
 
-A Go gateway that verifies signed bot requests and gives registered bots their own rate limits. The gateway sits in front of a site, checks the bot's signature against a configured HTTPS key directory, and counts requests in Redis so the same limit applies across replicas.
+[![Checks](https://github.com/jlee600/web-bot-auth-gateway/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jlee600/web-bot-auth-gateway/actions/workflows/ci.yml)
 
-The repository also includes the research that led to the gateway. The study compared **10 open-source verifiers across 8 experiments**, including how they identify the signer and how they behave when a key directory fails. [Read the study](research/README.md).
+A Go reverse proxy that verifies signed bot requests and enforces per-bot rate limits across replicas using Redis. A storefront can give a registered crawler a higher quota while keeping anonymous traffic on a separate limit. The origin receives a verified identity only after the gateway checks the request against the bot's registered key source.
 
-## Why put a gateway in front of a site?
+[Run the demo](#run-the-demo) · [Benchmarks](#benchmarks) · [Deploy and observe](#deploy-and-observe) · [Verifier study](research/README.md)
 
-Say you run a product catalog. You want a registered crawler to read 100 pages a minute, while anonymous traffic gets 20. A client can choose its own `User-Agent` string, so that header alone cannot establish who gets the higher quota. A signature gives the site a way to check whether a request came from a holder of the registered key.
-
-The site still needs to answer three questions. Which bot should this request be credited to? Which key source should the site trust? What happens when two replicas receive requests for the same bot? This gateway keeps those decisions in one place. In the original study, one verifier reported the wrong identity for a correctly signed request. That matters to a site using the reported identity for rate limits or activity logs.
-
-## How a request moves through the gateway
-
-```mermaid
-flowchart LR
-    Client[Signed or anonymous GET] --> Gateway[Gateway replica]
-    Registry[Operator's bot registry] --> Gateway
-    Gateway -->|Fetch keys for a registered agent| Directory[Configured HTTPS directory]
-    Gateway -->|Count requests under the selected quota| Redis[(Shared Redis)]
-    Gateway -->|Forward allowed request| Origin[Catalog origin]
-    Gateway -->|Return 429| Client
-```
-
-1. The operator registers a bot identity, its HTTPS key directory, and its quota. Each replica uses the same registration and Redis namespace.
-2. The gateway checks the signed request against the registered bot's keys. A verified request uses that bot's quota. A request that cannot be verified uses the anonymous quota.
-3. Redis counts requests under that quota across all replicas. The gateway forwards allowed requests to the origin and attaches `X-Verified-Bot` when it has a verified identity. In enforcement mode, an over-quota request returns HTTP 429.
-
-Keys are cached in each replica for a configured interval. The demo shows a rotation with overlapping keys, then checks what happens when the old key disappears or the directory becomes unavailable. See [the decisions behind the gateway](research/design-notes.md).
-
-## Try it locally
-
-With Go 1.23 or later, Redis, Python 3, and Make installed:
-
-```sh
-make demo
-```
-
-This starts a temporary Redis instance, two gateway processes, a catalog origin, and an HTTPS directory on loopback. The demo client sends signed requests with a temporary key. No external bot registration or credentials are needed.
-
-| Demo step | What you see |
+| Local result | What was measured |
 |---|---|
-| Send three requests to alternating replicas | `200`, `200`, then `429`. The bot gets two requests total. |
-| Repeat in shadow mode | Over-quota traffic reaches the origin with the `would-limit` response marker. |
-| Replace the signing key | The replacement key is verified. After cache expiry, a request signed with the retired key uses the anonymous quota. |
-| Make a dependency unavailable | A failed key lookup falls back to the anonymous quota. An unavailable quota store returns `503`. |
+| **1,500 signed requests/sec** | Two replicas stayed below **20 ms p99** in all three 10-second rounds, with zero dropped or unexpected requests. |
+| **1,800 → 6 HTTPS key fetches** | A separate cold-cache comparison at 300 offered requests/sec measured a **99.7% reduction** in directory traffic. |
+| **0 quota overruns in 4,000 requests** | Concurrent signed and anonymous requests hit both replicas across five windows. Both identities received exactly their configured allowance. |
+| **2 → 6 ready replicas** | The CPU-based HPA scaled during a 90-second kind run at **3,200 offered anonymous requests/sec**. |
 
-The same demo runs with Docker Compose.
+## Run the demo
 
-```sh
+```bash
 docker compose run --build --rm demo
 docker compose down
 ```
 
-## Configure or run the gateway from the CLI
+The demo starts two gateway replicas, Redis, a catalog origin, and an HTTPS key directory. Three signed requests sent across the two replicas return **`200`, `200`, `429`** under one shared quota. The demo also exercises shadow mode, key rotation, and dependency failures.
 
-```sh
-make build
-bin/gateway help
-bin/gateway validate -config demo/gateway.example.json
+Run `make demo` for the same flow locally with Go 1.23+, Redis, Python 3, and Make.
+
+## How requests are handled
+
+```mermaid
+flowchart LR
+    Client["Crawler or AI agent"] --> Gateway["Go gateway replicas"]
+    Config["Operator's bot registry"] --> Gateway
+    Gateway -->|"Refresh cached keys"| Keys["Registered HTTPS key directory"]
+    Gateway -->|"Quota and optional nonce check"| Redis[("Shared Redis")]
+    Gateway -->|"Forward allowed traffic"| Origin["Upstream application"]
+    Gateway -.->|"Metrics and traces"| Ops["Prometheus and OpenTelemetry"]
 ```
 
-`validate` checks the JSON, URLs, registered bots, quotas, and optional CA file without dialing services. Use it before starting a server or changing a deployment configuration.
+- **Establish identity.** The gateway checks the Ed25519 signature against the registered bot's keys. Requests that cannot be verified normally use the anonymous quota. Before forwarding, the proxy removes incoming identity headers and sets `X-Verified-Bot` only when it has established the bot's identity.
+- **Enforce one quota across replicas.** Redis evaluates each quota decision atomically. Operators can choose Fixed Window, Token Bucket, or GCRA. The optional nonce guard reserves signed nonces in Redis after verification so a duplicate cannot succeed on another replica.
+- **Handle dependency failures.** Each replica shares in-flight key fetches among concurrent requests. A successful refresh applies key removal immediately. Redis failure returns `503` by default. An operator can allow anonymous forwarding during a quota-store outage.
 
-To run the gateway on its own, copy the example, point it at a reachable origin and Redis instance, and register the HTTPS directory for a bot you operate.
+[Configuration and CLI reference](docs/gateway-cli.md) · [Design decisions](research/design-notes.md) · [Reliability measurements](experiments/README.md#cache-and-dependency-recovery)
 
-```sh
-cp demo/gateway.example.json gateway.json
-# Edit the origin, Redis address, and bot registration in gateway.json.
-bin/gateway validate -config gateway.json
-bin/gateway serve -config gateway.json
-```
+## Benchmarks
 
-See the [CLI and configuration reference](docs/gateway-cli.md) for field definitions and the policy used by each command.
+### Signed traffic on two replicas
 
-## Research results
+![Median and range of p99 response times and on-time completions for the direct origin, plain proxy, and signed gateway](experiments/load-sweep.png)
 
-The study evaluated **39 behaviors** across ten pinned implementations. Seven participated in request-driven HTTPS key discovery.
+The sweep compared direct-to-origin traffic, two plain proxies, and two gateways with key caching. At 1,500 requests/sec, the gateway's per-round p99 values ranged from **0.79 to 19.80 ms**. At 8,000 offered requests/sec, the driver missed scheduled sends in some rounds. The sweep records behavior on one Mac, with CPU, memory, and dispatch delay reported alongside response latency.
 
-| Question | What the study found |
-|---|---|
-| Would valid requests work across all verifiers? | Eight accepted each wire-format baseline. Six accepted both. Multiple signatures produced four request-level policies. |
-| Did verifiers agree on the bot identity? | One reported the wrong identity for a correctly signed request. None accepted an unrelated signing key as the trusted test bot in the measured cases. |
-| What happened under directory faults? | All 1,974 negative controls were rejected. Cache lifetime and directory handling still differed across implementations. |
-| Did the results carry forward? | The comparisons recorded in the Windows and macOS re-runs agreed. A later Cloudflare npm build matched 359 of 365 measured cases. |
-
-[Methods, results, and repeat runs](research/README.md) · [Version manifest](research/verifiers.csv) · [Published result counts](research/results.csv)
-
-## Gateway measurements
-
-The cached gateway handled **1,500 requests/sec with p99 below 20 ms in all three 10-second local rounds**, with no dropped or unexpected requests. Both replicas verified signatures and shared a Redis quota. See the [load sweep](experiments/README.md#load-sweeps) for the direct and plain proxy baselines, tail latency at higher offered rates, and CPU and memory measurements.
-
-In a separate cold-cache comparison, caching reduced HTTPS key lookups from **1,800 to 6** across three rounds at 300 offered requests/sec. The [quota check](experiments/README.md#shared-quota-under-concurrent-load) runs simultaneous signed and anonymous traffic through both replicas and verifies exact quotas and Redis counters.
-
-```sh
-make test
-make quota
+```bash
 make bench BENCH_ARGS='--rates 300,750,1500 --duration 10 --warmup 2 --rounds 3 --modes direct,proxy,cached --no-rotation' > benchmark.csv
 python3 experiments/summarize.py benchmark.csv --slo-ms 20
 ```
 
-## Operations
+[Full load sweep and profiling notes](experiments/README.md#load-sweeps) · [Raw CSV](experiments/load-sweep.csv)
 
-The gateway supports Fixed Window, Token Bucket, and GCRA through Redis. Operators can enable the shared nonce guard, and an explicit stale-key allowance can retain previously verified keys through a brief directory outage. The default Redis outage response is 503. A configured anonymous fallback discards the bot identity when a quota check fails.
+### Autoscaling on kind
 
-[Gateway settings](docs/gateway-cli.md) · [Rate limiter, replay, and reliability measurements](experiments/README.md) · [Compose observability and the Kubernetes chart](deploy/README.md)
+![Ready gateway replicas increased from two to six during a local 90-second Kubernetes load test, with average CPU utilization plotted below](experiments/kind-autoscaling.png)
+
+Six ready pods were first observed **26 seconds** into the experiment. The driver completed **287,999 of 288,000** anonymous requests within the measured window at **3.33 ms p99**. A separate 8,000 req/s overload test showed higher throughput with four replicas than with one, alongside substantial driver drops and multi-second tail latency.
+
+[Scaling methods and fixed-replica results](deploy/README.md#local-scaling-result) · [HPA samples](experiments/kind-hpa.csv) · [Traffic CSV](experiments/kind-hpa-traffic.csv)
+
+### Policy checks beyond throughput
+
+| Check | Observed behavior |
+|---|---|
+| [Rate limiter comparison](experiments/README.md#rate-limiter-comparison) | Halfway through a two-second window, Fixed Window admitted 0 requests, Token Bucket 20, and GCRA 19. |
+| [Replay protection](experiments/README.md#replay-protection) | Exactly one request in each pair succeeded with protection enabled. All **300 duplicate requests** were rejected across two replicas. |
+| [Concurrent key lookup](experiments/README.md#cache-and-dependency-recovery) | All 48 concurrent requests were verified with one HTTPS fetch per replica. The absent-key follow-up made zero extra fetches while the snapshot was fresh. |
+
+## Deploy and observe
+
+- **Run the binary.** Use `gateway validate` to check a config and `gateway serve` to start the proxy. The [CLI reference](docs/gateway-cli.md) includes an example bot registration.
+- **Inspect live traffic in Docker Compose.** Prometheus scrapes both replicas. The Grafana dashboard shows request rate, p99, policy decisions, and directory events. Jaeger shows quota and upstream spans from real requests.
+- **Run on Kubernetes.** The Helm chart includes readiness probes, resource requests, and a CPU-based HPA. Scripts record both autoscaling and fixed-replica runs against the in-cluster Service.
+
+[Compose instructions and Helm quick start](deploy/README.md) · [Grafana dashboard source](deploy/observability/grafana/dashboards/gateway.json) · [Observability check](experiments/observability-check.json)
+
+## Research behind the gateway
+
+The study compared **39 behaviors across 10 pinned open-source verifiers**. Seven verifiers took part in HTTPS key discovery. In one measured case, a verifier credited a correctly signed request to the wrong identity. That finding informed the gateway's design. It verifies the signature using an operator-registered key source before passing a bot identity to the origin.
+
+[Study and reproducibility notes](research/README.md) · [Verifier revisions](research/verifiers.csv) · [Aggregate results](research/results.csv)
 
 ## Scope
 
-The gateway supports a defined Ed25519 profile for bodyless GET requests, covering the method, request target, authority, and selected agent dictionary member. It uses the label `sig1` and a signature lifetime of at most 60 seconds. With `ReplayProtection` enabled, verified requests must carry a signed nonce and Redis admits each nonce only once per identity. The default profile accepts signed requests without a nonce, subject to the shared quota. The positive path is exercised by the local demo. The [study](research/README.md) evaluates a wider range of verifier behavior.
+The gateway supports a defined Web Bot Auth profile for bodyless `GET` requests using Ed25519 and HTTP Message Signatures (RFC 9421). It checks the method, request target, authority, and selected agent dictionary member. Replay protection and stale-key serving are opt-in. The Compose and Helm configurations use local fixtures, and the reported benchmarks were run on a Mac or its local kind cluster.
