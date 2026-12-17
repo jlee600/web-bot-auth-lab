@@ -17,6 +17,7 @@ type Policy struct {
 	Bots      map[string]Bot
 	Anonymous int
 	Allow     Allow
+	Remember  Remember
 	Shadow    bool
 }
 
@@ -37,9 +38,27 @@ func (p Policy) Handler(upstream *url.URL) http.Handler {
 		}
 		r.Header.Del("X-Verified-Bot")
 		id, limit := "anonymous", p.Anonymous
-		if bot, ok := p.Bots[r.Header.Get("Signature-Agent")]; ok && Verified(r, bot.Agent, bot.Lookup, time.Now()) {
-			id, limit = bot.Agent, bot.Limit
-			r.Header.Set("X-Verified-Bot", id)
+		if bot, ok := p.Bots[r.Header.Get("Signature-Agent")]; ok {
+			proof, verified := verify(r, bot.Agent, bot.Lookup, time.Now())
+			if verified {
+				if p.Remember != nil {
+					if proof.nonce == "" {
+						http.Error(w, "a signed nonce is required", http.StatusUnauthorized)
+						return
+					}
+					fresh, err := p.Remember(r.Context(), bot.Agent, proof.nonce, proof.expires)
+					if err != nil {
+						http.Error(w, "replay store unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					if !fresh {
+						http.Error(w, "nonce already used", http.StatusConflict)
+						return
+					}
+				}
+				id, limit = bot.Agent, bot.Limit
+				r.Header.Set("X-Verified-Bot", id)
+			}
 		}
 		allowed, e := p.Allow(r.Context(), id, limit)
 		if e != nil {

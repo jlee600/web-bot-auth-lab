@@ -107,6 +107,9 @@ func serve(cfg config, profilePath string) error {
 		Allow: gateway.RedisLimiter(store, namespace, window, cfg.limiter), Anonymous: cfg.Anonymous,
 		Shadow: cfg.Shadow, Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
 	}
+	if cfg.ReplayProtection {
+		policy.Remember = gateway.RedisReplay(store, namespace)
+	}
 	for _, bot := range cfg.Bots {
 		directory := &gateway.Directory{
 			URL: bot.Directory, Client: directoryClient, TTL: time.Duration(cfg.CacheSeconds) * time.Second,

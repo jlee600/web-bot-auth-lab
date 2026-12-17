@@ -33,7 +33,7 @@ func (s *session) start(group string, ttl, quota int, shadow bool) *lab.Replica 
 }
 func execute() error {
 	redis := flag.String("redis", "127.0.0.1:6379", "Redis address")
-	mode := flag.String("mode", "demo", "demo, bench, quota, or limiters")
+	mode := flag.String("mode", "demo", "demo, bench, quota, limiters, or replay")
 	botLimit := flag.Int("bot-limit", 100, "signed bot requests allowed per quota window")
 	anonymousLimit := flag.Int("anonymous-limit", 25, "anonymous requests allowed per quota window")
 	attempts := flag.Int("attempts", 200, "requests sent per identity and replica in each quota window")
@@ -81,6 +81,11 @@ func execute() error {
 		}
 	}()
 	switch *mode {
+	case "replay":
+		if *attempts < 1 || *attempts > 1000 || *rounds < 1 || *rounds > 20 {
+			return fmt.Errorf("replay check requires 1 to 1000 attempts and 1 to 20 rounds")
+		}
+		return s.checkReplay(*rounds, *attempts)
 	case "limiters":
 		if *rounds < 1 || *rounds > 20 || *window < 2 || *window > 60 || *attempts > 1000 ||
 			*botLimit < 2 || *attempts <= *botLimit {

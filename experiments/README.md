@@ -85,3 +85,11 @@ make limiters LIMITER_ARGS='--rounds 2 --window 2 --attempts 120 --bot-limit 40'
 The driver sends 120 signed requests across two replicas in each burst, with a quota of 40 requests per two seconds. It probes the initial allowance, the halfway point, and a fully refilled window. The gateway uses one atomic Redis script per decision after the script is loaded. Token Bucket and GCRA use Redis time for refill and pacing.
 
 In the [local comparison](limiter-comparison.csv), all three admitted 40 requests initially and after full refill in both rounds. Halfway through the window, Fixed Window admitted zero, Token Bucket admitted 20, and GCRA admitted 19. A refill decision depends on the arrival time of each request. After Redis had loaded the scripts, every burst used 120 script calls. Redis reported about 150 bytes for the Token Bucket hash and 96–99 bytes for the other keys under these key names and this Redis build. The CSV also records request p99 across allowed and denied responses. Treat the short burst comparison as a behavioral check.
+
+## Replay protection
+
+```sh
+make replay REPLAY_ARGS='--rounds 3 --attempts 100'
+```
+
+The local driver uses the same logical authority for both replicas. It submits a pair of identical, correctly signed requests concurrently and checks that the nonce can succeed only once with protection enabled. In the [recorded run](replay-check.csv), every fresh nonce succeeded and all 300 simultaneous duplicates were rejected. The protected and unprotected runs are alternated. Their fresh-request p99 values are loopback observations and do not isolate the cost of the extra Redis operation.

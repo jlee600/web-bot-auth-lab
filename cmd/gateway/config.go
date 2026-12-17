@@ -27,6 +27,7 @@ type config struct {
 	WindowSeconds, CacheSeconds, Anonymous int
 	Shadow                                 bool
 	QuotaAlgorithm                         string
+	ReplayProtection                       bool
 	Bots                                   []registration
 
 	limiter      gateway.Limiter

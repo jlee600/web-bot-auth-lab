@@ -42,6 +42,7 @@ type GatewayOptions struct {
 	Shadow                                                bool
 	Profile                                               string
 	QuotaAlgorithm                                        string
+	ReplayProtection                                      bool
 }
 
 func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOptions) (*Replica, error) {
@@ -53,8 +54,9 @@ func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOption
 		"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace,
 		"WindowSeconds": settings.WindowSeconds, "CacheSeconds": settings.CacheSeconds,
 		"Anonymous": settings.AnonymousLimit, "Shadow": settings.Shadow, "QuotaAlgorithm": settings.QuotaAlgorithm,
-		"CA":   filepath.Join(s.Root, "directory.pem"),
-		"Bots": []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
+		"ReplayProtection": settings.ReplayProtection,
+		"CA":               filepath.Join(s.Root, "directory.pem"),
+		"Bots":             []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
 	}
 	data, e := json.Marshal(cfg)
 	if e != nil {
@@ -131,12 +133,24 @@ var Client = &http.Client{
 }
 
 func Request(url, id string, key ed25519.PrivateKey) (int, string, string, error) {
+	return SignedRequest(url, id, key, time.Now(), "")
+}
+
+func SignedRequest(url, id string, key ed25519.PrivateKey, signedAt time.Time, nonce string) (int, string, string, error) {
 	r, e := http.NewRequest("GET", url+"/catalog", nil)
 	if e != nil {
 		return 0, "", "", e
 	}
 	if key != nil {
-		gateway.Sign(r, Agent, id, key, time.Now())
+		if nonce == "" {
+			gateway.Sign(r, Agent, id, key, signedAt)
+		} else {
+			// Use one logical authority when exercising a request across replicas.
+			r.Host = "gateway.example"
+			if err := gateway.SignWithNonce(r, Agent, id, key, signedAt, nonce); err != nil {
+				return 0, "", "", err
+			}
+		}
 	}
 	res, e := Client.Do(r)
 	if e != nil {

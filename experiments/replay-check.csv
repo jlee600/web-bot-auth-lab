@@ -1,0 +1,7 @@
+round,protection,fresh_requests,fresh_p99_ms,duplicate_responses,rejected_duplicates
+1,false,100,0.746,100,0
+1,true,100,0.489,100,100
+2,true,100,0.503,100,100
+2,false,100,0.626,100,0
+3,false,100,0.595,100,0
+3,true,100,0.420,100,100
