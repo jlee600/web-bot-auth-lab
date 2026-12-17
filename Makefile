@@ -1,4 +1,4 @@
-.PHONY: build test demo bench quota limiters replay
+.PHONY: build test demo bench quota limiters replay reliability
 build:
 	mkdir -p bin
 	go build -o bin/gateway ./cmd/gateway
@@ -25,3 +25,7 @@ limiters:
 replay:
 	@$(MAKE) --no-print-directory build >&2
 	@python3 demo/run.py replay $(REPLAY_ARGS)
+
+reliability:
+	@$(MAKE) --no-print-directory build >&2
+	@python3 demo/run.py reliability

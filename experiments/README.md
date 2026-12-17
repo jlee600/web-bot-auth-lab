@@ -93,3 +93,13 @@ make replay REPLAY_ARGS='--rounds 3 --attempts 100'
 ```
 
 The local driver uses the same logical authority for both replicas. It submits a pair of identical, correctly signed requests concurrently and checks that the nonce can succeed only once with protection enabled. In the [recorded run](replay-check.csv), every fresh nonce succeeded and all 300 simultaneous duplicates were rejected. The protected and unprotected runs are alternated. Their fresh-request p99 values are loopback observations and do not isolate the cost of the extra Redis operation.
+
+## Cache and dependency recovery
+
+```sh
+make reliability
+```
+
+The [recorded run](reliability-check.csv) sent 48 concurrent cold-cache requests to two replicas. Both replicas verified all assigned requests with one HTTPS fetch each. Sixteen requests naming an absent key caused zero extra fetches while the directory snapshot was fresh. An opt-in two-second stale allowance kept a known key usable during a brief outage, then fell back to anonymous when that allowance expired. A successful refresh admitted the replacement key and retired the old one.
+
+The Redis exercise pauses the temporary Redis server for 1.8 seconds. The default closed policy returned 503. The configurable fallback returned 200 under the anonymous identity, while a request requiring the nonce store still got 503. The first verified recovery response occurred about 1.83 seconds after the pause began.

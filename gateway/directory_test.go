@@ -53,3 +53,35 @@ func TestQuotaOutage(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+func TestCanceledLookupDoesNotCancelSharedRefresh(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	pub, _, _ := ed25519.GenerateKey(nil)
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-release:
+		}
+		body := fmt.Sprintf(`{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"first","x":"%s"}]}`, base64.RawURLEncoding.EncodeToString(pub))
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	d := Directory{URL: "https://registered.example/keys", Client: client, TTL: time.Minute}
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := d.Lookup(httptest.NewRequest("GET", "/catalog", nil).WithContext(ctx), "first")
+		canceled <- err
+	}()
+	<-started
+	cancel()
+	if err := <-canceled; err != context.Canceled {
+		t.Fatalf("canceled request got %v", err)
+	}
+	close(release)
+	got, err := d.Lookup(httptest.NewRequest("GET", "/catalog", nil), "first")
+	if err != nil || !got.Equal(pub) {
+		t.Fatalf("shared refresh after caller canceled: %v", err)
+	}
+}

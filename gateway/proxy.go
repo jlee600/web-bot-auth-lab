@@ -14,11 +14,12 @@ type Bot struct {
 	Limit  int
 }
 type Policy struct {
-	Bots      map[string]Bot
-	Anonymous int
-	Allow     Allow
-	Remember  Remember
-	Shadow    bool
+	Bots          map[string]Bot
+	Anonymous     int
+	Allow         Allow
+	Remember      Remember
+	Shadow        bool
+	QuotaFailOpen bool
 }
 
 func (p Policy) Handler(upstream *url.URL) http.Handler {
@@ -62,7 +63,13 @@ func (p Policy) Handler(upstream *url.URL) http.Handler {
 		}
 		allowed, e := p.Allow(r.Context(), id, limit)
 		if e != nil {
-			http.Error(w, "quota store unavailable", 503)
+			if !p.QuotaFailOpen {
+				http.Error(w, "quota store unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			r.Header.Del("X-Verified-Bot")
+			w.Header().Set("X-Bot-Decision", "quota-unavailable")
+			proxy.ServeHTTP(w, r)
 			return
 		}
 		if !allowed {

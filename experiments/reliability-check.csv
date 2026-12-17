@@ -1,0 +1,10 @@
+experiment,phase,requests,verified,anonymous,unavailable,key_fetches,elapsed_ms
+directory,cold-burst,48,48,0,0,2,86
+directory,key-absent,16,0,16,0,0,7
+directory,short-outage,1,1,0,0,,0
+directory,stale-expired,1,0,1,0,,62
+directory,recovered-and-rotated,2,1,1,0,,1076
+redis,closed,1,0,0,1,,1002
+redis,anonymous-fallback,1,0,1,0,,1002
+redis,replay-store-required,1,0,0,1,,1002
+redis,recovered,1,1,0,0,,1826

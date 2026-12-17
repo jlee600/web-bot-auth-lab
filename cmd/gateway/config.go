@@ -28,6 +28,8 @@ type config struct {
 	Shadow                                 bool
 	QuotaAlgorithm                         string
 	ReplayProtection                       bool
+	StaleCacheSeconds                      int
+	QuotaOnError                           string
 	Bots                                   []registration
 
 	limiter      gateway.Limiter
@@ -73,6 +75,15 @@ func (cfg *config) validate() error {
 	}
 	if cfg.CacheSeconds < 0 || int64(cfg.CacheSeconds) > maxSeconds {
 		return fmt.Errorf("CacheSeconds must be a nonnegative duration")
+	}
+	if cfg.StaleCacheSeconds < 0 || int64(cfg.StaleCacheSeconds) > maxSeconds ||
+		(cfg.StaleCacheSeconds > 0 && cfg.CacheSeconds == 0) {
+		return fmt.Errorf("StaleCacheSeconds requires a positive cache duration and cannot be negative")
+	}
+	switch cfg.QuotaOnError {
+	case "", "closed", "anonymous":
+	default:
+		return fmt.Errorf("QuotaOnError must be closed or anonymous")
 	}
 	if cfg.Anonymous < 1 {
 		return fmt.Errorf("Anonymous must be a positive quota")

@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -16,23 +17,28 @@ import (
 type JWK struct{ Kty, Crv, Kid, X string }
 type KeySet struct{ Keys []JWK }
 type Directory struct {
-	URL     string
-	TTL     time.Duration
-	Client  *http.Client
-	mu      sync.Mutex
-	until   time.Time
-	keys    map[string]ed25519.PublicKey
-	lastErr error
+	URL      string
+	TTL      time.Duration
+	StaleTTL time.Duration
+	Client   *http.Client
+	Observe  func(event string)
+
+	mu       sync.Mutex
+	until    time.Time
+	retryAt  time.Time
+	keys     map[string]ed25519.PublicKey
+	lastErr  error
+	inFlight chan struct{}
 }
 
-func (d *Directory) fetch(r *http.Request) (map[string]ed25519.PublicKey, error) {
+func (d *Directory) fetch(ctx context.Context) (map[string]ed25519.PublicKey, error) {
 	u, e := url.Parse(d.URL)
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return nil, errors.New("invalid HTTPS directory")
 	}
 	client := *d.Client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, e := http.NewRequestWithContext(r.Context(), "GET", d.URL, nil)
+	req, e := http.NewRequestWithContext(ctx, "GET", d.URL, nil)
 	if e != nil {
 		return nil, e
 	}
@@ -68,24 +74,94 @@ func (d *Directory) fetch(r *http.Request) (map[string]ed25519.PublicKey, error)
 	}
 	return keys, nil
 }
+
+var errUnknownKey = errors.New("unknown key")
+
+func (d *Directory) observed(event string) {
+	if d.Observe != nil {
+		d.Observe(event)
+	}
+}
+
 func (d *Directory) Lookup(r *http.Request, id string) (ed25519.PublicKey, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if !time.Now().Before(d.until) {
-		keys, e := d.fetch(r)
-		d.keys, d.lastErr = keys, e
-		ttl := d.TTL
-		if e != nil {
-			ttl = time.Second
+	ctx := r.Context()
+	if d.TTL <= 0 {
+		keys, err := d.fetch(ctx)
+		if err != nil {
+			d.observed("refresh_error")
+			return nil, err
 		}
-		d.until = time.Now().Add(ttl)
+		d.observed("refresh_success")
+		if key := keys[id]; key != nil {
+			return key, nil
+		}
+		d.observed("negative")
+		return nil, errUnknownKey
 	}
-	if d.lastErr != nil {
-		return nil, d.lastErr
+	for {
+		d.mu.Lock()
+		now := time.Now()
+		key := d.keys[id]
+		if now.Before(d.until) {
+			d.mu.Unlock()
+			if key == nil {
+				d.observed("negative")
+				return nil, errUnknownKey
+			}
+			d.observed("hit")
+			return key, nil
+		}
+
+		stale := key != nil && now.Before(d.until.Add(d.StaleTTL))
+		if now.Before(d.retryAt) {
+			err := d.lastErr
+			d.mu.Unlock()
+			if stale {
+				d.observed("stale")
+				return key, nil
+			}
+			d.observed("backoff")
+			return nil, err
+		}
+		pending := d.inFlight
+		if pending == nil {
+			pending = make(chan struct{})
+			d.inFlight = pending
+			go d.refresh(pending)
+		}
+		d.mu.Unlock()
+
+		if stale {
+			d.observed("stale")
+			return key, nil
+		}
+		d.observed("wait")
+		select {
+		case <-pending:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
-	k := d.keys[id]
-	if k == nil {
-		return nil, errors.New("unknown key")
+}
+
+func (d *Directory) refresh(done chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	keys, err := d.fetch(ctx)
+	d.mu.Lock()
+	d.lastErr = err
+	if err == nil {
+		d.keys, d.until = keys, time.Now().Add(d.TTL)
+		d.retryAt = time.Time{}
+	} else {
+		d.retryAt = time.Now().Add(time.Second)
 	}
-	return k, nil
+	d.inFlight = nil
+	close(done)
+	d.mu.Unlock()
+	if err == nil {
+		d.observed("refresh_success")
+	} else {
+		d.observed("refresh_error")
+	}
 }

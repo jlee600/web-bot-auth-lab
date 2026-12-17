@@ -8,7 +8,7 @@ import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("mode", choices=("demo", "bench", "quota", "limiters", "replay"))
+parser.add_argument("mode", choices=("demo", "bench", "quota", "limiters", "replay", "reliability"))
 parser.add_argument("--rates", default="150", help="comma-separated offered requests per second")
 parser.add_argument("--rounds", type=int, default=3, help="benchmark rounds per rate")
 parser.add_argument("--duration", type=int, default=2, help="measured seconds per round")

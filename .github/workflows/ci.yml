@@ -14,6 +14,8 @@ jobs:
       - run: make test
       - run: go vet ./...
       - run: make quota QUOTA_ARGS='--rounds 2 --attempts 30 --bot-limit 20 --anonymous-limit 10'
+      - run: make replay REPLAY_ARGS='--rounds 1 --attempts 20'
+      - run: make reliability
       - run: make demo
       - run: bin/gateway validate -config demo/gateway.example.json
       - run: python3 research/check.py

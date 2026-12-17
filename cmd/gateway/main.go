@@ -105,7 +105,7 @@ func serve(cfg config, profilePath string) error {
 	window := time.Duration(cfg.WindowSeconds) * time.Second
 	policy := gateway.Policy{
 		Allow: gateway.RedisLimiter(store, namespace, window, cfg.limiter), Anonymous: cfg.Anonymous,
-		Shadow: cfg.Shadow, Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
+		Shadow: cfg.Shadow, QuotaFailOpen: cfg.QuotaOnError == "anonymous", Bots: make(map[string]gateway.Bot, len(cfg.Bots)),
 	}
 	if cfg.ReplayProtection {
 		policy.Remember = gateway.RedisReplay(store, namespace)
@@ -113,6 +113,7 @@ func serve(cfg config, profilePath string) error {
 	for _, bot := range cfg.Bots {
 		directory := &gateway.Directory{
 			URL: bot.Directory, Client: directoryClient, TTL: time.Duration(cfg.CacheSeconds) * time.Second,
+			StaleTTL: time.Duration(cfg.StaleCacheSeconds) * time.Second,
 		}
 		policy.Bots[fmt.Sprintf("sig1=%q", bot.Agent)] = gateway.Bot{
 			Agent: bot.Agent, Lookup: directory.Lookup, Limit: bot.Limit,

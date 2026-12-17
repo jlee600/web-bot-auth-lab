@@ -43,6 +43,8 @@ type GatewayOptions struct {
 	Profile                                               string
 	QuotaAlgorithm                                        string
 	ReplayProtection                                      bool
+	StaleCacheSeconds                                     int
+	QuotaOnError                                          string
 }
 
 func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOptions) (*Replica, error) {
@@ -54,9 +56,10 @@ func (s *Site) StartGateway(bin, redis, namespace string, settings GatewayOption
 		"Listen": addr, "Upstream": s.Origin.URL, "Redis": redis, "Namespace": namespace,
 		"WindowSeconds": settings.WindowSeconds, "CacheSeconds": settings.CacheSeconds,
 		"Anonymous": settings.AnonymousLimit, "Shadow": settings.Shadow, "QuotaAlgorithm": settings.QuotaAlgorithm,
-		"ReplayProtection": settings.ReplayProtection,
-		"CA":               filepath.Join(s.Root, "directory.pem"),
-		"Bots":             []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
+		"ReplayProtection": settings.ReplayProtection, "StaleCacheSeconds": settings.StaleCacheSeconds,
+		"QuotaOnError": settings.QuotaOnError,
+		"CA":           filepath.Join(s.Root, "directory.pem"),
+		"Bots":         []map[string]any{{"Agent": Agent, "Directory": s.Dir.URL, "Limit": settings.BotLimit}},
 	}
 	data, e := json.Marshal(cfg)
 	if e != nil {

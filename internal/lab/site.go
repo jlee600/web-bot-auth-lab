@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const Agent = "https://catalog.example"
@@ -22,6 +23,7 @@ type Site struct {
 	Dir, Origin *httptest.Server
 	Root        string
 	Queries     atomic.Int64
+	DelayMS     atomic.Int64
 	Down        atomic.Bool
 	mu          sync.RWMutex
 	keys        map[string]ed25519.PrivateKey
@@ -32,6 +34,7 @@ func NewSite(root string) (*Site, error) {
 	s.Add("first")
 	s.Dir = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.Queries.Add(1)
+		time.Sleep(time.Duration(s.DelayMS.Load()) * time.Millisecond)
 		if s.Down.Load() {
 			http.Error(w, "unavailable", 503)
 			return
