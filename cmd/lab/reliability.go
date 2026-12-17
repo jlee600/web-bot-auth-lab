@@ -22,7 +22,6 @@ func (s *session) reliability() error {
 
 func (s *session) checkDirectory() error {
 	var replicas []*lab.Replica
-	started := time.Now()
 	s.site.DelayMS.Store(60)
 	defer s.site.DelayMS.Store(0)
 	defer s.site.Down.Store(false)
@@ -43,7 +42,7 @@ func (s *session) checkDirectory() error {
 	var verified atomic.Int32
 	var workers sync.WaitGroup
 	launch := make(chan struct{})
-	started = time.Now()
+	started := time.Now()
 	for i := range clients {
 		workers.Add(1)
 		go func() {

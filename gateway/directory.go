@@ -89,17 +89,7 @@ func (d *Directory) observed(event string) {
 func (d *Directory) Lookup(r *http.Request, id string) (ed25519.PublicKey, error) {
 	ctx := r.Context()
 	if d.TTL <= 0 {
-		keys, err := d.fetch(ctx)
-		if err != nil {
-			d.observed("refresh_error")
-			return nil, err
-		}
-		d.observed("refresh_success")
-		if key := keys[id]; key != nil {
-			return key, nil
-		}
-		d.observed("negative")
-		return nil, errUnknownKey
+		return d.uncached(ctx, id)
 	}
 	for {
 		d.mu.Lock()
@@ -145,6 +135,34 @@ func (d *Directory) Lookup(r *http.Request, id string) (ed25519.PublicKey, error
 			return nil, ctx.Err()
 		}
 	}
+}
+
+func (d *Directory) uncached(ctx context.Context, id string) (ed25519.PublicKey, error) {
+	d.mu.Lock()
+	if time.Now().Before(d.retryAt) {
+		err := d.lastErr
+		d.mu.Unlock()
+		d.observed("backoff")
+		return nil, err
+	}
+	d.mu.Unlock()
+
+	keys, err := d.fetch(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			d.mu.Lock()
+			d.lastErr, d.retryAt = err, time.Now().Add(time.Second)
+			d.mu.Unlock()
+		}
+		d.observed("refresh_error")
+		return nil, err
+	}
+	d.observed("refresh_success")
+	if key := keys[id]; key != nil {
+		return key, nil
+	}
+	d.observed("negative")
+	return nil, errUnknownKey
 }
 
 func (d *Directory) refresh(done chan struct{}) {

@@ -85,3 +85,20 @@ func TestCanceledLookupDoesNotCancelSharedRefresh(t *testing.T) {
 		t.Fatalf("shared refresh after caller canceled: %v", err)
 	}
 }
+
+func TestUncachedDirectoryBacksOffAfterFetchFailure(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})}
+	d := Directory{URL: "https://registered.example/keys", Client: client}
+	for range 2 {
+		if _, err := d.Lookup(httptest.NewRequest("GET", "/catalog", nil), "first"); err == nil {
+			t.Fatal("accepted a key while the directory was unavailable")
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one failed fetch during backoff, got %d", calls)
+	}
+}
